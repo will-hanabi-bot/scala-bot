@@ -437,3 +437,21 @@ class Ambiguity extends munit.FunSuite:
 		// Alice has r3 and y1.
 		hasInfs(game, None, Alice, 1, Vector("r3"))
 		hasInfs(game, None, Alice, 3, Vector("y1"))
+
+	test("receives direct play not confusing finesse play as bluff"):
+		val game = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("y3", "g1", "g1", "g4"),
+			Vector("b2", "r5", "g4", "y5"),
+			Vector("b1", "r3", "p3", "b3")
+		),
+			starting = Bob
+		)
+		.pipe(takeTurn("Bob clues 3 to Donald")) // b3 through Donald + Cathy
+		.pipe(takeTurn("Cathy clues red to Alice (slot 3)"))
+		.pipe(takeTurn("Donald plays b1", "p1"))
+
+		// It's possible Alice has b1 as well, but there's no way for her to know
+		// if the red clue may have bluffed Cathy's b1 or if the b1 is playing for the finesse.
+		// We must assume the simpler explanation.
+		hasInfs(game, None, Alice, 3, Vector("r1"))
