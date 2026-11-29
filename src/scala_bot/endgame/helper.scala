@@ -24,10 +24,16 @@ def findMustPlays(state: State, hand: Vector[Int]) =
 
 	ret
 
-def unwinnableState(state: State, playerTurn: Int, remaining: RemainingMap, depth: Int, target: Int): Boolean =
-	val effPace = state.pace + (state.maxScore - target)
+def isBottomDecked(state: State, remaining: RemainingMap, targetScore: Int): Boolean =
+	remaining.nonEmpty && remaining.keys.forall: id =>
+		state.isCritical(id) && state.maxScore - (state.maxRanks(id.suitIndex) - id.rank) < targetScore
 
-	if state.ended || state.maxScore < target || effPace < 0 then
+def unwinnableState(state: State, playerTurn: Int, remaining: RemainingMap, targetScore: Int, depth: Int = 0): Boolean =
+	val effPace = state.pace + (state.maxScore - targetScore)
+
+	// state.maxScore < targetScore is needed during search when simulating discards/bombs of critical cards,
+	// since effPace stays unchanged when maxScore drops.
+	if state.ended || state.maxScore < targetScore || effPace < 0 then
 		return true
 
 	val isVoid = Array.fill(state.numPlayers)(false)
@@ -64,10 +70,10 @@ def unwinnableState(state: State, playerTurn: Int, remaining: RemainingMap, dept
 				if mustPlays(playerIndex) > 1 then
 					doublePlay = i
 
-		if possiblePlayers + state.score < target then
-			// println(s"${indent(depth)}even if everyone (${possiblePlayers}) plays, can't reach target (${state.score}/$target)")
+		if possiblePlayers + state.score < targetScore then
+			// println(s"${indent(depth)}even if everyone (${possiblePlayers}) plays, can't reach target (${state.score}/$targetScore)")
 			true
-		else if target == state.maxScore && doublePlay != -1 then
+		else if targetScore == state.maxScore && doublePlay != -1 then
 			// println(s"${indent(depth)}final round has started, ${state.names(doublePlay.get)} still needs to play ${mustPlays(doublePlay.get)}")
 			true
 		else
@@ -78,7 +84,7 @@ def unwinnableState(state: State, playerTurn: Int, remaining: RemainingMap, dept
 		return true
 
 	if state.cardsLeft == 1 then
-		if target == state.maxScore then
+		if targetScore == state.maxScore then
 			// At least 2 people need to play 2 cards
 			if mustStartEndgame.size > 1 then
 				// println(s"${indent(depth)}${mustStartEndgame.map(state.names)} need to start endgame, only 1 card left")
@@ -120,19 +126,14 @@ def unwinnableState(state: State, playerTurn: Int, remaining: RemainingMap, dept
 	false
 
 /** Returns whether an endgame in the final round is winnable just by everyone playing what they know. */
-def triviallyWinnable[G <: Game](game: G, playerTurn: Int, target: Int)(using ops: GameOps[G]): WinnableResult =
+def triviallyWinnable(game: Game, playerTurn: Int, targetScore: Int): WinnableResult =
 	val state = game.state
 
 	state.endgameTurns match
-		case Some(endgameTurns) if target - state.score <= endgameTurns =>
-			val defaultAction =
-				if state.clueTokens == 8 then
-					ops.findAllClues(game, playerTurn).headOption.getOrElse(PerformAction.tryDiscard(game, state.hands(playerTurn).head))
-				else
-					ops.findAllDiscards(game, playerTurn).headOption.getOrElse(PerformAction.tryDiscard(game, state.hands(playerTurn).head))
-			val initial = (defaultAction, state.playStacks)
+		case Some(endgameTurns) if targetScore - state.score <= endgameTurns =>
+			val initial = (Option.empty[PerformAction], state.playStacks)
 
-			val (perform, finalPlayStacks) = (0 until endgameTurns).foldLeft(initial): (acc, i) =>
+			val (firstPlay, finalPlayStacks) = (0 until endgameTurns).foldLeft(initial): (acc, i) =>
 				val (action, stacks) = acc
 				val playerIndex = (playerTurn + i) % state.numPlayers
 				val playables = game.players(playerIndex).obviousPlayables(game, playerIndex)
@@ -141,10 +142,16 @@ def triviallyWinnable[G <: Game](game: G, playerTurn: Int, target: Int)(using op
 					acc
 				else
 					state.deck(playables.head).id().fold(acc): id =>
-						val perform = if i == 0 then PerformAction.tryPlay(game, playables.head) else action
+						val perform = if i == 0 then Some(PerformAction.tryPlay(game, playables.head)) else action
 						(perform, stacks.updated(id.suitIndex, id.rank))
 
-			Either.cond(finalPlayStacks.sum >= target, (List(perform), Frac.one), "")
+			if finalPlayStacks.sum < targetScore then
+				UNWINNABLE
+			else
+				firstPlay match
+					case Some(play)                   => Right((List(play), Frac.one))
+					case None if state.clueTokens < 8 => Right((List(PerformAction.tryDiscard(game, state.hands(playerTurn).head)), Frac.one))
+					case None                         => UNWINNABLE
 
 		case _ => UNWINNABLE
 
