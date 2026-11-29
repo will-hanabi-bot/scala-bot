@@ -390,3 +390,50 @@ class Ambiguity extends munit.FunSuite:
 		// only the save possible as Cathy would not bluff
 		// Donald for r1 duped in our hand).
 		hasInfs(game, None, Alice, 4, Vector("r4"))
+
+	test("marks overwritten finesse definite when new bluff is unambiguous"):
+		val game = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b5", "r2", "p4", "b2"),
+			Vector("b4", "r5", "p5", "g5"),
+			Vector("r1", "y4", "r3", "y3")
+		),
+			starting = Cathy,
+			playStacks = Some(Vector(0, 0, 0, 1, 0)),
+			discarded = Vector("r4", "b3", "b2"),
+			init = _.copy(inEarlyGame = false)
+		)
+		.pipe(takeTurn("Cathy clues red to Alice (slot 4)"))
+		.pipe(takeTurn("Donald clues blue to Alice (slot 3)"))
+		.pipe(takeTurn("Alice discards g1 (slot 2)"))
+		.pipe(takeTurn("Bob clues 5 to Cathy"))
+		.pipe(takeTurn("Cathy clues 3 to Alice (slot 3)"))
+		.tap: g =>
+			assertEquals(g.lastMove, Some(ClueInterp.Play))
+			hasStatus(g, Donald, 1, CardStatus.Bluffed)
+			assert(g.isDefinite(g.state.hands(Donald.ordinal)(0)))
+		.pipe(takeTurn("Donald plays r1", "p2"))
+
+		hasInfs(game, None, Alice, 4, Vector("r4"))
+
+	test("doesn't replace older known finesse with bluff"):
+		val game = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r1", "y4", "y5", "g4"),
+			Vector("r5", "b4", "p5", "g4"),
+			Vector("r2", "b4", "p4", "p4")
+		),
+			starting = Cathy
+		)
+		.pipe(takeTurn("Cathy clues 3 to Alice (slot 1)"))		// r3 through Bob + Donald, or ambiguous any 3 on Alice
+		.pipe(takeTurn("Donald clues 5 to Alice (slot 4)"))
+		.pipe(takeTurn("Alice clues 5 to Cathy"))
+		.pipe(takeTurn("Bob plays r1", "y3"))					// proving the 3 is red, though the 2 could be ambiguous
+		.tap: g =>
+			hasInfs(g, None, Alice, 1, Vector("r3"))
+		.pipe(takeTurn("Cathy clues yellow to Alice (slots 2,3)"))	// r2 can't be on Alice anymore
+		.pipe(takeTurn("Donald plays r2", "y3"))
+
+		// Alice has r3 and y1.
+		hasInfs(game, None, Alice, 1, Vector("r3"))
+		hasInfs(game, None, Alice, 3, Vector("y1"))

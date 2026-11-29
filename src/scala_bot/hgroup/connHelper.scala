@@ -574,3 +574,4 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 					t.copy(inferred = t.inferred.difference(focusId))
 
 	.withMeta(focus)(_.copy(focused = true))
+	.when(_ => !prev.state.deck(focus).clued)(_.withXMeta(focus)(_.copy(fStatus = Nil)))
