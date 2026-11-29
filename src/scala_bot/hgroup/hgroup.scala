@@ -416,7 +416,7 @@ case class HGroup(
 			if sortedBrowns.nonEmpty then
 				val focus =
 					if this.level >= Level.TempoClues then
-						sortedBrowns.find(o => !(prev.meta(o).focused && prev.common.hypoPlays.contains(o)))
+						sortedBrowns.find(o => !prev.common.hypoPlays.contains(o))
 							.getOrElse(sortedBrowns.head)
 					else
 						sortedBrowns.head
@@ -492,7 +492,7 @@ case class HGroup(
 				sortedList.find(o => !prev.state.deck(o).clued && (prev.meta(o).status == CardStatus.None || prev.meta(o).status == CardStatus.PermissionToDiscard))
 					.orElse(sortedList.find(prev.isCM))
 					.when(_ => this.level >= Level.TempoClues):
-						_.orElse(sortedList.find(o => !(prev.meta(o).focused && prev.common.hypoPlays.contains(o))))
+						_.orElse(sortedList.find(o => !prev.common.hypoPlays.contains(o)))
 					.orElse(sortedList.headOption)
 
 			focus match

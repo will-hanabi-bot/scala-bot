@@ -176,3 +176,56 @@ class FocusShifting extends munit.FunSuite:
 		.pipe(takeTurn("Cathy clues red to Alice (slots 1,3)"))
 
 		hasInfs(game, None, Alice, 3, Vector("r3"))
+
+	// Adapted from https://hanab.live/shared-replay/2083283#42
+	test("understands focus shifted finesse"):
+		val game = setup(HGroup.atLevel(6), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("y5", "b3", "b4", "r4"),
+			Vector("b1", "b1", "y3", "b4"),
+			Vector("r3", "r1", "r1", "g3")
+		),
+			starting = Donald,
+			playStacks = Some(Vector(1, 2, 2, 2, 5)),
+			discarded = Vector("g4", "r4")
+		)
+		.pipe(takeTurn("Donald clues 4 to Bob")) // 4 save
+		.pipe(takeTurn("Alice clues blue to Bob")) // b3, b4 play.
+		.tap: g =>
+			hasInfs(g, None, Bob, 2, Vector("b3"))
+			hasInfs(g, None, Bob, 3, Vector("b4"))
+		.pipe(takeTurn("Bob plays b3", "r2"))
+		.pipe(takeTurn("Cathy clues 4 to Bob")) // focus shift finesses r4.
+
+		// No 4's are playable so this must be a finesse.
+		hasStatus(game, Bob, 1, CardStatus.Finessed)
+		hasInfs(game, None, Bob, 1, Vector("r2"))
+		hasStatus(game, Donald, 1, CardStatus.Finessed)
+		hasInfs(game, None, Donald, 1, Vector("r3"))
+		hasInfs(game, None, Bob, 4, Vector("r4", "g4"))
+
+	test("receives a focus shifted finesse"):
+		val game = setup(HGroup.atLevel(6), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b1", "b1", "y3", "b4"),
+			Vector("r3", "r1", "r1", "g3"),
+			Vector("y4", "p1", "p2", "p3")
+		),
+			starting = Cathy,
+			playStacks = Some(Vector(1, 2, 2, 2, 5)),
+			discarded = Vector("g4", "r4")
+		)
+		.pipe(takeTurn("Cathy clues 4 to Alice (slots 3,4)")) // 4 save on slot 4
+		.pipe(takeTurn("Donald clues blue to Alice (slots 2,3)")) // b3, b4 play
+		.tap: g =>
+			hasInfs(g, None, Alice, 2, Vector("b3"))
+			hasInfs(g, None, Alice, 3, Vector("b4"))
+		.pipe(takeTurn("Alice plays b3 (slot 2)"))
+		.pipe(takeTurn("Bob clues 4 to Alice (slots 3,4)")) // focus shifts off known playable b4 to slot 4
+
+		// Both r4 (self-finesse r2 -> Cathy r3 -> r4) and g4 (self-finesse g3 -> g4) finesse slot 1.
+		hasStatus(game, Alice, 1, CardStatus.Finessed)
+		hasInfs(game, None, Alice, 1, Vector("r2", "g3"))
+		hasStatus(game, Cathy, 1, CardStatus.Finessed)
+		hasInfs(game, None, Cathy, 1, Vector("r3"))
+		hasInfs(game, None, Alice, 4, Vector("r4", "g4"))
