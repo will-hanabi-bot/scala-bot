@@ -89,6 +89,7 @@ def colourSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 			o != focus &&
 			state.deck(o).clued &&
 			!prev.common.orderKt(prev, o) &&
+			!prev.common.orderPlayable(prev, o) &&
 			prev.common.thoughts(o).possible.exists(!state.variant.idTouched(_, clue))
 
 		// Exception 4: gave important negative information to one or more clued cards in hand
@@ -96,9 +97,10 @@ def colourSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 			!orders.contains(o) &&
 			state.deck(o).clued &&
 			!prev.common.orderKt(prev, o) &&
+			!prev.common.orderPlayable(prev, o) &&
 			prev.common.thoughts(o).inferred.exists(state.variant.idTouched(_, clue)) && {
 				val newlyIdentified = prev.common.thoughts(o).inferred.length > 1 && game.common.thoughts(o).inferred.length == 1
-				val newlyPlayable = !prev.common.orderPlayable(prev, o) && game.common.orderPlayable(game, o)
+				val newlyPlayable = game.common.orderPlayable(game, o)
 				val newlyTrash = !prev.common.orderTrash(prev, o) && game.common.orderTrash(game, o)
 				newlyIdentified || newlyPlayable || newlyTrash
 			}

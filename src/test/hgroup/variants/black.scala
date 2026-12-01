@@ -431,6 +431,22 @@ class Black extends munit.FunSuite:
 		// Negative black on slot 1 makes it playable (not k2), relaxing black save restrictions unconditionally.
 		hasInfs(game, None, Alice, 5, Vector("k1", "k2", "k3", "k4", "k5"))
 
+	test("doesn't relax save restrictions when play was already known"):
+		val game = setup(HGroup.atLevel(1), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("r4", "r4", "y4", "y4", "g4"),
+			Vector("r3", "r3", "y3", "y3", "g3"),
+		),
+			starting = Bob,
+			variant = TestVariant.Black5
+		)
+		.pipe(takeTurn("Bob clues 1 to Alice (slot 1)"))
+		.pipe(takeTurn("Cathy clues black to Alice (slot 1,5)"))
+
+		// We haven't gained any playables so this doesn't provide sufficient value.
+		// This must a 2, 3, 4
+		hasInfs(game, None, Alice, 5, Vector("k2", "k3", "k4"))
+
 	test("relaxes save restrictions when touching a critical rainbow card"):
 		val critGame = setup(HGroup.atLevel(1), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
