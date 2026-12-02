@@ -157,6 +157,25 @@ class General extends munit.FunSuite:
 		hasInfs(game, None, Alice, 1, Vector("b2"))
 		assertEquals(game.me.thinksPlayables(game, Alice.ordinal), Vector(game.state.hands(Alice.ordinal)(0)))
 
+	test("finesse/bluff slot skips known cards through bd"):
+		val game = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g3", "r4", "r5", "g1"),
+			Vector("y5", "p4", "g4", "r2"),
+			Vector("p2", "g2", "y4", "p3")
+		),
+			starting = Cathy,
+			clueTokens = 5,
+			playStacks = Some(Vector(2, 3, 5, 4, 1)),
+			init = fullyKnown(Cathy, 2, "p4")
+		)
+		.pipe(takeTurn("Cathy discards p4", "b2"))
+		.tap: g =>
+			hasInfs(g, None, Alice, 1, Vector("p4"))
+		.pipe(takeTurn("Donald clues red to Bob"))
+
+		hasStatus(game, Alice, 2, CardStatus.Bluffed)
+
 class IndirectBluffs extends munit.FunSuite:
 	override def beforeAll() = Logger.setLevel(LogLevel.Off)
 
