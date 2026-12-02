@@ -175,8 +175,8 @@ class TrashPush extends munit.FunSuite:
 		)
 		.pipe(takeTurn("Alice clues 1 to Bob"))
 
-		// Bob's slot 2 should be finessed.
-		hasStatus(game, Bob, 2, CardStatus.Finessed)
+		// Bob's slot 2 should be called to play.
+		hasStatus(game, Bob, 2, CardStatus.CalledToPlay)
 		hasInfs(game, None, Bob, 2, Vector("r2", "y2", "g2", "b2", "p2"))
 
 	test("will interpret receiving a trash push"):
@@ -189,8 +189,8 @@ class TrashPush extends munit.FunSuite:
 		)
 		.pipe(takeTurn("Bob clues 1 to Alice (slots 3,4,5)"))
 
-		// Alice's slot 2 should be finessed.
-		hasStatus(game, Alice, 2, CardStatus.Finessed)
+		// Alice's slot 2 should be called to play.
+		hasStatus(game, Alice, 2, CardStatus.CalledToPlay)
 
 	test("will interpret receiving a trash push by colour in rainbow"):
 		val game = setup(HGroup.atLevel(14), Vector(
@@ -203,8 +203,8 @@ class TrashPush extends munit.FunSuite:
 		)
 		.pipe(takeTurn("Bob clues red to Alice (slot 5)"))
 
-		// Alice's slot 4 should be finessed.
-		hasStatus(game, Alice, 4, CardStatus.Finessed)
+		// Alice's slot 4 should be called to play.
+		hasStatus(game, Alice, 4, CardStatus.CalledToPlay)
 
 	test("will interpret receiving a trash push finesse"):
 		val game = setup(HGroup.atLevel(14), Vector(
@@ -239,8 +239,8 @@ class TrashPush extends munit.FunSuite:
 		)
 		.pipe(takeTurn("Cathy clues 1 to Alice (slot 4)"))
 
-		// Alice's slot 3 should be finessed as r5,b3, but not y4 as that cannot be playable on time.
-		hasStatus(game, Alice, 3, CardStatus.Finessed)
+		// Alice's slot 3 should be called to play as r5,b3, but not y4 as that cannot be playable on time.
+		hasStatus(game, Alice, 3, CardStatus.CalledToPlay)
 		hasInfs(game, None, Alice, 3, Vector("r5", "b3"))
 
 	test("understands others must make trash push playable by our turn"):
@@ -259,8 +259,8 @@ class TrashPush extends munit.FunSuite:
 		)
 		.pipe(takeTurn("Bob clues 1 to Alice (slot 5)"))
 		.tap: g =>
-			// Alice's slot 4 should be finessed as r5,b3,y4.
-			hasStatus(g, Alice, 4, CardStatus.Finessed)
+			// Alice's slot 4 should be called to play as r5,b3,y4.
+			hasStatus(g, Alice, 4, CardStatus.CalledToPlay)
 			hasInfs(g, None, Alice, 4, Vector("r5", "y4", "b3"))
 		.pipe(takeTurn("Cathy plays y3", "y5"))
 
@@ -283,8 +283,8 @@ class TrashPush extends munit.FunSuite:
 		)
 		.pipe(takeTurn("Cathy clues 1 to Bob"))
 		.tap: g =>
-			// Bob's slot 4 should be finessed.
-			hasStatus(g, Bob, 4, CardStatus.Finessed)
+			// Bob's slot 4 should be called to play.
+			hasStatus(g, Bob, 4, CardStatus.CalledToPlay)
 
 		// Alice should play the connecting card.
 		assertEquals(game.takeAction.unsafeRunSync(), PerformAction.Play(game.state.hands(Alice.ordinal)(3)))
@@ -303,10 +303,10 @@ class TrashPush extends munit.FunSuite:
 
 		// Donald's y2 is behind a hidden b2 layer (too slow), so Cathy's slot 1 y2 connects for y3 instead.
 		hasStatus(game, Cathy, 1, CardStatus.Finessed)
-		hasStatus(game, Alice, 3, CardStatus.Finessed)
+		hasStatus(game, Alice, 3, CardStatus.CalledToPlay)
 		hasInfs(game, None, Alice, 3, Vector("y3", "b2", "b3"))
 
-	test("trash push does not mark clued cards trash"):
+	test("trash push does not mark other clued cards trash"):
 		val game = setup(HGroup.atLevel(14), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
 			Vector("r1", "y3", "g2", "b2", "p2")
@@ -317,12 +317,12 @@ class TrashPush extends munit.FunSuite:
 		.pipe(takeTurn("Bob plays r1", "r2"))
 		.pipe(takeTurn("Alice clues 2 to Bob"))
 
-		// Bob knows the focus (slot 5) is trash, so this is a trash push
-		hasStatus(game, Bob, 2, CardStatus.Finessed)
+		// Bob knows the chop card (slot 5) is trash from negative red, so this is a trash push on slot 2.
+		hasStatus(game, Bob, 2, CardStatus.CalledToPlay)
 		hasInfs(game, None, Bob, 2, Vector("y3", "g3", "b3", "p3"))
 
-		// A trash push does not promise that the clued cards are trash.
-		// Bob knows that the new 2 by good touch should be r2.
+		// A trash push does not mark other newly clued cards as trash.
+		// Slot 1 was drawn after the red clue, so it doesn't have negative red and narrows to r2 by good touch.
 		hasInfs(game, None, Bob, 1, Vector("r2"))
 
 	test("trash push does not clobber a finesse"):
@@ -344,7 +344,7 @@ class TrashPush extends munit.FunSuite:
 		hasInfs(game, None, Alice, 1, Vector("p2"))
 
 		// Alice also has a trash pushed card on slot 3.
-		hasStatus(game, Alice, 3, CardStatus.Finessed)
+		hasStatus(game, Alice, 3, CardStatus.CalledToPlay)
 		hasInfs(game, None, Alice, 3, Vector("r3", "y3", "g3", "b3"))
 
 class TrashFinesse extends munit.FunSuite:
