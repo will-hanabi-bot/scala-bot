@@ -283,6 +283,8 @@ case class HGroup(
 			!card.clued &&
 			!this.meta(o).cm &&
 			!connected.contains(o) &&
+			status != CardStatus.Sarcastic &&
+			status != CardStatus.GDInverted &&
 			(status != CardStatus.Finessed || this.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex)))
 
 		order.filter(!ignore.contains(_))
@@ -293,7 +295,9 @@ case class HGroup(
 			val status = this.meta(o).status
 
 			!card.clued &&
-			!connected.contains(o) && {
+			!connected.contains(o) &&
+			status != CardStatus.Sarcastic &&
+			status != CardStatus.GDInverted && {
 				if level < Level.IntermediateFinesses then
 					status != CardStatus.Finessed || this.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex))
 				else
@@ -310,7 +314,9 @@ case class HGroup(
 			!card.clued &&
 			!connected.contains(o) &&
 			(status != CardStatus.Finessed || this.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex))) &&
-			status != CardStatus.GentlemansDiscard
+			status != CardStatus.GentlemansDiscard &&
+			status != CardStatus.Sarcastic &&
+			status != CardStatus.GDInverted
 
 		order.filter(!ignore.contains(_))
 
