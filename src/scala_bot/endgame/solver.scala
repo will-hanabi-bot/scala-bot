@@ -100,7 +100,7 @@ case class EndgameSolver[G <: Game](
 		if maxAchievable <= state.score then
 			return Left("already reached max achievable score")
 
-		def findImmediatePlay: Option[PerformAction] =
+		lazy val immediatePlay: Option[PerformAction] =
 			val playables = if game.goodTouch || game.state.endgameTurns.isDefined then
 				game.me.thinksPlayables(game, state.ourPlayerIndex, excludeTrash = true)
 			else
@@ -110,10 +110,8 @@ case class EndgameSolver[G <: Game](
 				game.me.thoughts(_).id(infer = true).exists(state.isPlayable)
 			.map(PerformAction.tryPlay(game, _))
 
-		if state.score + 1 == maxAchievable then
-			val immediatePlay = findImmediatePlay
-			if immediatePlay.isDefined then
-				return Right((immediatePlay.get, Frac.one))
+		if state.score + 1 == maxAchievable && immediatePlay.isDefined then
+			return Right((immediatePlay.get, Frac.one))
 
 		val start = Instant.now()
 		val deadline = start.plus(timeout)
@@ -126,6 +124,18 @@ case class EndgameSolver[G <: Game](
 		val level = Logger.level
 		Logger.setLevel(LogLevel.Off)
 
+		@annotation.tailrec
+		def attemptScore(targetScore: Int, emptyMsg: String)(attempt: Int => Either[String, (PerformAction, Frac)]): Either[String, (PerformAction, Frac)] =
+			if targetScore <= state.score then
+				Left(emptyMsg)
+			else if Instant.now().isAfter(deadline) then
+				TIMEOUT
+			else
+				attempt(targetScore) match
+					case res @ Right(_)       => res
+					case err if err == TIMEOUT => TIMEOUT
+					case Left(_)              => attemptScore(targetScore - 1, emptyMsg)(attempt)
+
 		val assumedGame = ownIds.foldLeft(game):
 			case (g, (order, id)) => id.fold(g)(g.withId(order, _))
 
@@ -137,23 +147,12 @@ case class EndgameSolver[G <: Game](
 		Log.info(s"unknown own $unknownOwn, cards left ${state.cardsLeft}")
 
 		if totalUnknown == 0 then
-			@annotation.tailrec
-			def loopKnown(targetScore: Int): Either[String, (PerformAction, Frac)] =
-				if targetScore <= state.score then
-					Left("couldn't find a winning strategy")
-				else if Instant.now().isAfter(deadline) then
-					TIMEOUT
-				else
-					successRate = Map()
-					winnable(assumedGame, state.ourPlayerIndex, remainingIds, targetScore, deadline) match
-						case Right((actions, winrate)) =>
-							Right((actions.head, winrate))
-						case err if err == TIMEOUT =>
-							TIMEOUT
-						case Left(_) =>
-							loopKnown(targetScore - 1)
+			def solveForTargetKnown(targetScore: Int): Either[String, (PerformAction, Frac)] =
+				successRate = Map()
+				winnable(assumedGame, state.ourPlayerIndex, remainingIds, targetScore, deadline)
+					.map((actions, winrate) => (actions.head, winrate))
 
-			val res = loopKnown(maxAchievable)
+			val res = attemptScore(maxAchievable, "couldn't find a winning strategy")(solveForTargetKnown)
 			Logger.setLevel(level)
 			res.foreach: (action, winrate) =>
 				Log.highlight(Console.MAGENTA, s"winnable! action ${action.fmt(assumedGame)} ($winrate)")
@@ -244,10 +243,8 @@ case class EndgameSolver[G <: Game](
 				(hypo, remaining, prob)
 
 		def solveForTarget(targetScore: Int): Either[String, (PerformAction, Frac)] =
-			if state.score + 1 == targetScore then
-				val immediatePlay = findImmediatePlay
-				if immediatePlay.isDefined then
-					return Right((immediatePlay.get, Frac.one))
+			if state.score + 1 == targetScore && immediatePlay.isDefined then
+				return Right((immediatePlay.get, Frac.one))
 
 			successRate = Map()
 
@@ -348,18 +345,7 @@ case class EndgameSolver[G <: Game](
 			if onlyAction.isDefined then
 				solveForTarget(maxAchievable)
 			else
-				@annotation.tailrec
-				def loop(targetScore: Int): Either[String, (PerformAction, Frac)] =
-					if targetScore <= state.score then
-						Left("couldn't find any winning actions")
-					else if Instant.now().isAfter(deadline) then
-						TIMEOUT
-					else
-						solveForTarget(targetScore) match
-							case res @ Right(_) => res
-							case Left(_)        => loop(targetScore - 1)
-
-				loop(maxAchievable)
+				attemptScore(maxAchievable, "couldn't find any winning actions")(solveForTarget)
 
 		Logger.setLevel(level)
 		result.foreach: (bestPerform, bestWinrate) =>
@@ -488,7 +474,7 @@ case class EndgameSolver[G <: Game](
 				val poss = game.players(playerTurn).thoughts(slot1).possibilities
 
 				// Allow bombing slot 1 as a last resort when no plays and a playable card could be in slot 1
-				if state.endgameTurns.isDefined && playables.isEmpty && poss.intersect(state.playableSet).nonEmpty && state.deck(slot1).id().isDefined then
+				if state.endgameTurns.isDefined && playables.isEmpty && poss.intersect(state.playableSet).nonEmpty then
 					tryAction(PerformAction.tryPlay(game, slot1), intended = Some(PerformAction.Play(slot1))).toSeq
 				else
 					Nil

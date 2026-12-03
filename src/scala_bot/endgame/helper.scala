@@ -148,10 +148,24 @@ def triviallyWinnable(game: Game, playerTurn: Int, targetScore: Int): WinnableRe
 			if finalPlayStacks.sum < targetScore then
 				UNWINNABLE
 			else
-				firstPlay match
-					case Some(play)                   => Right((List(play), Frac.one))
-					case None if state.clueTokens < 8 => Right((List(PerformAction.tryDiscard(game, state.hands(playerTurn).head)), Frac.one))
-					case None                         => UNWINNABLE
+				val perform =
+					firstPlay
+					.orElse:
+						Option.when(state.clueTokens < 8)(PerformAction.tryDiscard(game, state.hands(playerTurn).head))
+					.orElse:
+						Option.when(state.canClue):
+							(1 until state.numPlayers).view.flatMap: i =>
+								val receiver = (playerTurn + i) % state.numPlayers
+								state.allValidClues(receiver)
+							.headOption
+							.map(PerformAction.fromClue)
+						.flatten
+					.orElse:
+						Option.when(state.strikes < 2)(PerformAction.tryPlay(game, state.hands(playerTurn).head))
+
+				perform match
+					case Some(p) => Right((List(p), Frac.one))
+					case None    => UNWINNABLE
 
 		case _ => UNWINNABLE
 
