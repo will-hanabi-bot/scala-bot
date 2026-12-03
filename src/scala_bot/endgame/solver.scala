@@ -95,20 +95,26 @@ case class EndgameSolver[G <: Game](
 	  */
 	def solve(game: G, onlyAction: Option[PerformAction] = None)(using ops: GameOps[G]): Either[String, (PerformAction, Frac)] =
 		val state = game.state
-		if state.score + 1 == state.maxScore then
+		val maxAchievable = state.maxScore.min(state.score + state.cardsLeft + state.endgameTurns.getOrElse(state.numPlayers))
+
+		if maxAchievable <= state.score then
+			return Left("already reached max achievable score")
+
+		lazy val immediatePlay: Option[PerformAction] =
 			val playables = if game.goodTouch || game.state.endgameTurns.isDefined then
 				game.me.thinksPlayables(game, state.ourPlayerIndex, excludeTrash = true)
 			else
 				game.me.obviousPlayables(game, state.ourPlayerIndex)
 
-			val winningPlay = playables.find:
+			playables.find:
 				game.me.thoughts(_).id(infer = true).exists(state.isPlayable)
+			.map(PerformAction.tryPlay(game, _))
 
-			if winningPlay.isDefined then
-				return Right(PerformAction.tryPlay(game, winningPlay.get), Frac.one)
+		if state.score + 1 == maxAchievable && immediatePlay.isDefined then
+			return Right((immediatePlay.get, Frac.one))
 
 		val start = Instant.now()
-		val deadline = Instant.now().plus(timeout)
+		val deadline = start.plus(timeout)
 		val (remainingIds, ownIds) = findRemainingIds(game)
 
 		if remainingIds.count((id, v) => state.isUseful(id) && v == state.cardCount(id.toOrd)) > 3 then
@@ -117,6 +123,18 @@ case class EndgameSolver[G <: Game](
 
 		val level = Logger.level
 		Logger.setLevel(LogLevel.Off)
+
+		@annotation.tailrec
+		def attemptScore(targetScore: Int, emptyMsg: String)(attempt: Int => Either[String, (PerformAction, Frac)]): Either[String, (PerformAction, Frac)] =
+			if targetScore <= state.score then
+				Left(emptyMsg)
+			else if Instant.now().isAfter(deadline) then
+				TIMEOUT
+			else
+				attempt(targetScore) match
+					case res @ Right(_)       => res
+					case err if err == TIMEOUT => TIMEOUT
+					case Left(_)              => attemptScore(targetScore - 1, emptyMsg)(attempt)
 
 		val assumedGame = ownIds.foldLeft(game):
 			case (g, (order, id)) => id.fold(g)(g.withId(order, _))
@@ -129,16 +147,17 @@ case class EndgameSolver[G <: Game](
 		Log.info(s"unknown own $unknownOwn, cards left ${state.cardsLeft}")
 
 		if totalUnknown == 0 then
-			return winnable(assumedGame, state.ourPlayerIndex, remainingIds, deadline) match
-				case Left(_) =>
-					Logger.setLevel(level)
-					Left("couldn't find a winning strategy")
+			def solveForTargetKnown(targetScore: Int): Either[String, (PerformAction, Frac)] =
+				successRate = Map()
+				winnable(assumedGame, state.ourPlayerIndex, remainingIds, targetScore, deadline)
+					.map((actions, winrate) => (actions.head, winrate))
 
-				case Right((actions, winrate)) =>
-					Logger.setLevel(level)
-					Log.highlight(Console.MAGENTA, s"winnable! actions ${actions.map(_.fmt(assumedGame)).mkString(",")}")
-					Log.info(s"solved in ${start.until(Instant.now()).toMillis()}ms")
-					Right((actions.head, winrate))
+			val res = attemptScore(maxAchievable, "couldn't find a winning strategy")(solveForTargetKnown)
+			Logger.setLevel(level)
+			res.foreach: (action, winrate) =>
+				Log.highlight(Console.MAGENTA, s"winnable! action ${action.fmt(assumedGame)} ($winrate)")
+				Log.info(s"solved in ${start.until(Instant.now()).toMillis()}ms")
+			return res
 
 		Log.info(s"remaining ids: ${remainingIds.fmt2(state)}")
 
@@ -216,115 +235,131 @@ case class EndgameSolver[G <: Game](
 
 		Log.info(s"arrangements ${arrs.map(_._1.map(state.logId).mkString(","))} (size ${arrs.length})")
 
-		val hypos = arrs.map:
+		val hypoGames = arrs.map:
 			case Arrangement(ids, prob, remaining) =>
 				val hypo = (0 until ids.length).foldLeft(assumedGame): (hypo, i) =>
 					val order = unknownOwn(i)
 					hypo.withId(order, ids(i))
+				(hypo, remaining, prob)
 
-				val actions = possibleActions(hypo, state.ourPlayerIndex, remaining, deadline)
+		def solveForTarget(targetScore: Int): Either[String, (PerformAction, Frac)] =
+			if state.score + 1 == targetScore && immediatePlay.isDefined then
+				return Right((immediatePlay.get, Frac.one))
+
+			successRate = Map()
+
+			val hypos = hypoGames.map: (hypo, remaining, prob) =>
+				val actions = possibleActions(hypo, state.ourPlayerIndex, remaining, targetScore, deadline)
 					.when(_.isEmpty): _ =>
-						possibleActions(hypo, state.ourPlayerIndex, remaining, deadline, infer = true)
+						possibleActions(hypo, state.ourPlayerIndex, remaining, targetScore, deadline, infer = true)
 
 				val gameArrs = genArrs(hypo, remaining, state.ourPlayerIndex, actions.forall(_._1.isClue))
 
 				(hypo, actions, gameArrs, prob)
 
-		if onlyAction.isDefined then
-			val winrate = hypos.summing: (hypo, actions, gameArrs, prob) =>
-				actions.find(_._1 == onlyAction.get) match
-					case None => Frac.zero
-					case Some(perform) =>
-						val (undrawn, drawn) = gameArrs
-						prob * actionWinrate(hypo, if perform._1.isClue then undrawn else drawn, perform, state.ourPlayerIndex, deadline)
-
-			return Right((onlyAction.get, winrate))
-
-		val allActions =
-			for
-				(_, actions, _, _) <- hypos
-				(perform, _)       <- actions
-			yield
-				perform
-		.distinct
-
-		val (firstHypo, firstActions, firstArrs, firstProb) = hypos.head
-
-		Log.info(s"all actions: ${allActions.map(_.fmt(game))}")
-		Log.info(s"initial arrangement: ${firstHypo.state.ourHand.map(firstHypo.state.logId).mkString(",")} $firstProb")
-
-		// Logger.setLevel(LogLevel.Off)
-
-		val initialActions =
-			val init = optimizeFull(firstHypo, firstArrs, firstActions, state.ourPlayerIndex, deadline, shortcut = hypos.length == 1)
-
-			// Apply probability of first arrangement
-			init.map(e => e._1 -> e._2 * firstProb) ++
-				// Add all invalid actions with winrate 0 at the end.
-				allActions.filterNot(a => init.exists(_._1 == a)).map(_ -> Frac.zero)
-
-		if initialActions.isEmpty then
-			Logger.setLevel(level)
-			return Left("couldn't find any winning actions")
-
-		@annotation.tailrec
-		def loop2(actions: Seq[(PerformAction, Frac)], best: (PerformAction, Frac)): (PerformAction, Frac) =
-			if actions.isEmpty || Instant.now.isAfter(deadline) then
-				best
-			else
-				val (_, bestWinrate) = best
-				val (action, winrate) = actions.head
-
-				Log.highlight(Console.GREEN, s"\ntesting action: ${action.fmt(game)}")
-
-				@annotation.tailrec
-				def inner(remHypos: Seq[(G, Seq[(PerformAction, Seq[Identity])], (Seq[GameArr], Seq[GameArr]), Frac)], winrate: Frac, remProb: Frac): Frac =
-					if remHypos.isEmpty then
-						winrate
-					else if winrate + remProb < bestWinrate then
-						Log.info(s"action ${action.fmt(game)} has winrate $winrate $remProb, can't add up to $bestWinrate")
-						winrate
-					else
-						val (hypo, validActions, gameArrs, prob) = remHypos.head
-						val hypoWinrate = validActions.find(_._1 == action).fold(Frac.zero): perform =>
+			if onlyAction.isDefined then
+				val winrate = hypos.summing: (hypo, actions, gameArrs, prob) =>
+					actions.find(_._1 == onlyAction.get) match
+						case None => Frac.zero
+						case Some(perform) =>
 							val (undrawn, drawn) = gameArrs
-							Log.highlight(Console.MAGENTA, s"\narrangement ${hypo.state.ourHand.map(hypo.state.logId).mkString(",")} $prob")
-							prob * actionWinrate(hypo, if perform._1.isClue then undrawn else drawn, perform, state.ourPlayerIndex, deadline)
+							prob * actionWinrate(hypo, if perform._1.isClue then undrawn else drawn, perform, state.ourPlayerIndex, targetScore, deadline)
 
-						inner(remHypos.tail, winrate + hypoWinrate, remProb - prob)
+				return Right((onlyAction.get, winrate))
 
-				val totalWinrate = inner(hypos.tail, winrate, Frac.one - firstProb)
+			val allActions =
+				for
+					(_, actions, _, _) <- hypos
+					(perform, _)       <- actions
+				yield
+					perform
+			.distinct
 
-				// println(s"total winrate for ${action.fmt(game)}: $totalWinrate")
+			val (firstHypo, firstActions, firstArrs, firstProb) = hypos.head
 
-				if totalWinrate == Frac.one then
-					(action, totalWinrate)
-				else if totalWinrate > bestWinrate then
-					loop2(actions.tail, (action, totalWinrate))
+			Log.info(s"all actions: ${allActions.map(_.fmt(game))}")
+			Log.info(s"initial arrangement: ${firstHypo.state.ourHand.map(firstHypo.state.logId).mkString(",")} $firstProb")
+
+			// Logger.setLevel(LogLevel.Off)
+
+			val initialActions =
+				val init = optimizeFull(firstHypo, firstArrs, firstActions, state.ourPlayerIndex, targetScore, deadline, shortcut = hypos.length == 1)
+
+				// Apply probability of first arrangement
+				init.map(e => e._1 -> e._2 * firstProb) ++
+					// Add all invalid actions with winrate 0 at the end.
+					allActions.filterNot(a => init.exists(_._1 == a)).map(_ -> Frac.zero)
+
+			if initialActions.isEmpty then
+				return Left("couldn't find any winning actions")
+
+			@annotation.tailrec
+			def loop2(actions: Seq[(PerformAction, Frac)], best: (PerformAction, Frac)): (PerformAction, Frac) =
+				if actions.isEmpty || Instant.now.isAfter(deadline) then
+					best
 				else
-					loop2(actions.tail, best)
+					val (_, bestWinrate) = best
+					val (action, winrate) = actions.head
 
-		val (bestPerform, bestWinrate) =
-			if hypos.length > 1 then
-				loop2(initialActions, initialActions.head)
+					Log.highlight(Console.GREEN, s"\ntesting action: ${action.fmt(game)}")
+
+					@annotation.tailrec
+					def inner(remHypos: Seq[(G, Seq[(PerformAction, Seq[Identity])], (Seq[GameArr], Seq[GameArr]), Frac)], winrate: Frac, remProb: Frac): Frac =
+						if remHypos.isEmpty then
+							winrate
+						else if winrate + remProb < bestWinrate then
+							Log.info(s"action ${action.fmt(game)} has winrate $winrate $remProb, can't add up to $bestWinrate")
+							winrate
+						else
+							val (hypo, validActions, gameArrs, prob) = remHypos.head
+							val hypoWinrate = validActions.find(_._1 == action).fold(Frac.zero): perform =>
+								val (undrawn, drawn) = gameArrs
+								Log.highlight(Console.MAGENTA, s"\narrangement ${hypo.state.ourHand.map(hypo.state.logId).mkString(",")} $prob")
+								prob * actionWinrate(hypo, if perform._1.isClue then undrawn else drawn, perform, state.ourPlayerIndex, targetScore, deadline)
+
+							inner(remHypos.tail, winrate + hypoWinrate, remProb - prob)
+
+					val totalWinrate = inner(hypos.tail, winrate, Frac.one - firstProb)
+
+					// println(s"total winrate for ${action.fmt(game)}: $totalWinrate")
+
+					if totalWinrate == Frac.one then
+						(action, totalWinrate)
+					else if totalWinrate > bestWinrate then
+						loop2(actions.tail, (action, totalWinrate))
+					else
+						loop2(actions.tail, best)
+
+			val (bestPerform, bestWinrate) =
+				if hypos.length > 1 then
+					loop2(initialActions, initialActions.head)
+				else
+					initialActions.head
+
+			if bestWinrate == Frac.zero then
+				Left("couldn't find any winning actions")
 			else
-				initialActions.head
-		Logger.setLevel(level)
+				Right((bestPerform, bestWinrate))
 
-		if bestWinrate == Frac.zero then
-			Left("couldn't find any winning actions")
-		else
+		val result =
+			if onlyAction.isDefined then
+				solveForTarget(maxAchievable)
+			else
+				attemptScore(maxAchievable, "couldn't find any winning actions")(solveForTarget)
+
+		Logger.setLevel(level)
+		result.foreach: (bestPerform, bestWinrate) =>
 			Log.info(s"endgame winnable! ${bestPerform.fmt(game)} (winrate $bestWinrate)")
 			Log.info(s"solved in ${start.until(Instant.now()).toMillis()}ms")
-			Right((bestPerform, bestWinrate))
+		result
 
-	def winnable(game: G, playerTurn: Int, remaining: RemainingMap, deadline: Instant, depth: Int = 0)(using ops: GameOps[G]): WinnableResult =
+	def winnable(game: G, playerTurn: Int, remaining: RemainingMap, targetScore: Int, deadline: Instant, depth: Int = 0)(using ops: GameOps[G]): WinnableResult =
 		val state = game.state
 
 		if Instant.now().isAfter(deadline) then
 			return TIMEOUT
 
-		val trivialWin = triviallyWinnable(game, playerTurn)
+		val trivialWin = triviallyWinnable(game, playerTurn, targetScore)
 
 		if trivialWin.isRight then
 			Log.info(s"${indent(depth)}trivially winnable!")
@@ -351,28 +386,28 @@ case class EndgameSolver[G <: Game](
 				state.heldOrders.difference(modified).foldLeft(cluelessState): (acc, order) =>
 					acc.copy(deck = acc.deck.updated(order, acc.deck(order).copy(identity = None)))
 
-		cluelessState.flatMap(this.cluelessWinnable(_, playerTurn, remaining, deadline, depth)) match
+		cluelessState.flatMap(this.cluelessWinnable(_, playerTurn, remaining, targetScore, deadline, depth)) match
 			case Some(cluelessWin) =>
 				Log.info(s"${indent(depth)}clueless winnable!")
 
 				// Replace dummy action
 				if cluelessWin == PerformAction.Rank(0, 0) then
-					return Right((ops.findAllClues(game, playerTurn).take(1), Frac.one))
+					val clues = ops.findAllClues(game, playerTurn).take(1)
+					if clues.nonEmpty then
+						return Right((clues, Frac.one))
 				else
 					return Right((List(cluelessWin), Frac.one))
 			case _ => ()
 
-		val bottomDecked = remaining.nonEmpty && remaining.keys.forall(id => state.isCritical(id) && id.rank < state.maxRanks(id.suitIndex))
-
-		if bottomDecked || unwinnableState(state, playerTurn, remaining, depth) then
+		if isBottomDecked(state, remaining, targetScore) || unwinnableState(state, playerTurn, remaining, targetScore, depth) then
 			return UNWINNABLE
 
-		val performs = possibleActions(game, playerTurn, remaining, deadline, depth)
+		val performs = possibleActions(game, playerTurn, remaining, targetScore, deadline, depth)
 
 		if performs.isEmpty then
 			return UNWINNABLE
 
-		if state.score + 1 == state.maxScore then
+		if state.score + 1 == targetScore then
 			val winningPlay = performs.find: (p, _) =>
 				p.matchesP:
 					case PerformAction.Play(order) => state.isPlayable(state.deck(order).id().get)
@@ -381,6 +416,7 @@ case class EndgameSolver[G <: Game](
 				return Right((winningPlay.map(_._1).toList, Frac.one))
 
 		val oneBDRLeft =
+			targetScore == state.maxScore &&
 			state.score == state.maxScore - 2 &&
 			state.playStacks.zipWithIndex.count((stack, i) => stack == state.maxRanks(i)) == state.variant.suits.length - 1 &&
 			state.isCritical(state.playableSet.head)
@@ -402,17 +438,17 @@ case class EndgameSolver[G <: Game](
 		Log.highlight(Console.GREEN, s"${indent(depth)}actions: ${performs.map((p, _) => p.fmtObj(game, playerTurn)).mkString(", ")}")
 
 		val arrs = genArrs(game, remaining, playerTurn, clueOnly = false)
-		val result = optimize(game, arrs, performs, playerTurn, deadline, depth)
+		val result = optimize(game, arrs, performs, playerTurn, targetScore, deadline, depth)
 		result
 
-	def possibleActions(game: G, playerTurn: Int, remaining: RemainingMap, deadline: Instant, depth: Int = 0, infer: Boolean = false)(using ops: GameOps[G]): Seq[(PerformAction, Seq[Identity])] =
+	def possibleActions(game: G, playerTurn: Int, remaining: RemainingMap, targetScore: Int, deadline: Instant, depth: Int = 0, infer: Boolean = false)(using ops: GameOps[G]): Seq[(PerformAction, Seq[Identity])] =
 		boundary:
 			val state = game.state
 
 			def tryAction(perform: PerformAction, intended: Option[PerformAction] = None) =
 				val intendedPerform = intended.getOrElse(perform)
 
-				this.winnableIf(state, playerTurn, intendedPerform, remaining, deadline, depth) match
+				this.winnableIf(state, playerTurn, intendedPerform, remaining, targetScore, deadline, depth) match
 					case SimpleResult.Unwinnable               => None
 					case SimpleResult.WinnableWithDraws(draws) => Some((perform, draws))
 					case SimpleResult.AlwaysWinnable           => Some((perform, Nil))
@@ -428,20 +464,20 @@ case class EndgameSolver[G <: Game](
 				return Seq(urgentAction.get)
 
 			val playables =
-				val plays =
-					if infer || game.goodTouch || state.endgameTurns.isDefined then
-						game.players(playerTurn).thinksPlayables(game, playerTurn, excludeTrash = true)
-					else
-						game.players(playerTurn).obviousPlayables(game, playerTurn)
+				if infer || game.goodTouch || state.endgameTurns.isDefined then
+					game.players(playerTurn).thinksPlayables(game, playerTurn, excludeTrash = true)
+				else
+					game.players(playerTurn).obviousPlayables(game, playerTurn)
 
+			val yoloActions =
 				val slot1 = state.hands(playerTurn)(0)
 				val poss = game.players(playerTurn).thoughts(slot1).possibilities
 
-				// Allow bombing slot 1 when no plays and a playable card could be in slot 1
-				if state.endgameTurns.isDefined && plays.isEmpty && poss.intersect(state.playableSet).nonEmpty then
-					Seq(slot1)
+				// Allow bombing slot 1 as a last resort when no plays and a playable card could be in slot 1
+				if state.endgameTurns.isDefined && playables.isEmpty && poss.intersect(state.playableSet).nonEmpty then
+					tryAction(PerformAction.tryPlay(game, slot1), intended = Some(PerformAction.Play(slot1))).toSeq
 				else
-					plays
+					Nil
 
 			val playActions = playables.map: order =>
 				if Instant.now.isAfter(deadline) then
@@ -462,7 +498,7 @@ case class EndgameSolver[G <: Game](
 
 			val clueWinnable = state.canClue &&
 				!tooManyClues &&
-				(this.winnableIf(state, playerTurn, defaultClue, remaining, deadline, depth) match
+				(this.winnableIf(state, playerTurn, defaultClue, remaining, targetScore, deadline, depth) match
 					case SimpleResult.Unwinnable => false
 					case SimpleResult.AlwaysWinnable => true
 					case _ => throw new IllegalStateException(s"Shouldn't return WinnableWithDraws from giving a clue!"))
@@ -481,7 +517,8 @@ case class EndgameSolver[G <: Game](
 			if Instant.now.isAfter(deadline) then
 				break(Nil)
 
-			val ignoreDc = state.pace == 0 ||
+			val effPace = state.pace + (state.maxScore - targetScore)
+			val ignoreDc = effPace == 0 ||
 				state.clueTokens == 8 ||
 				{
 					state.variant.name == "No Variant" && playables.exists: p =>
@@ -498,7 +535,7 @@ case class EndgameSolver[G <: Game](
 					val holdingCrit = state.hands(playerTurn).exists(o => state.isCritical(state.deck(o).id().get))
 
 					// Density of crits is too high, can't discard
-					holdingCrit && remaining.forall((id, _) => state.isCritical(id)) && state.clueTokens < state.numPlayers - 1
+					holdingCrit && remaining.nonEmpty && remaining.forall((id, _) => state.isCritical(id)) && state.clueTokens < state.numPlayers - 1
 				}
 
 			val dcActions = if ignoreDc then Nil else
@@ -522,13 +559,13 @@ case class EndgameSolver[G <: Game](
 			}
 
 			if depth == 0 && clueWinnable && ops.preferEndgameClue(game) then
-				clueActions.concat(playActions).concat(dcActions)
+				clueActions.concat(playActions).concat(dcActions).concat(yoloActions)
 			else if preferDc then
-				playActions.concat(dcActions).concat(clueActions)
+				playActions.concat(dcActions).concat(clueActions).concat(yoloActions)
 			else
-				playActions.concat(clueActions).concat(dcActions)
+				playActions.concat(clueActions).concat(dcActions).concat(yoloActions)
 
-	def actionWinrate(game: G, arrs: Seq[GameArr], action: (PerformAction, Seq[Identity]), playerTurn: Int, deadline: Instant)(using ops: GameOps[G]): Frac =
+	def actionWinrate(game: G, arrs: Seq[GameArr], action: (PerformAction, Seq[Identity]), playerTurn: Int, targetScore: Int, deadline: Instant)(using ops: GameOps[G]): Frac =
 		if Instant.now.isAfter(deadline) then
 			return Frac.zero
 
@@ -542,7 +579,7 @@ case class EndgameSolver[G <: Game](
 			case GameArr(prob, remaining, drew) =>
 				val newGame = game.simulateAction(perform.toAction(game.state, playerTurn), drew)
 
-				if newGame.state.maxScore < game.state.maxScore then Frac.zero else
+				if newGame.state.maxScore < targetScore then Frac.zero else
 					val newState = newGame.state
 					val (cardsLeft, endgameTurns) = (newState.cardsLeft, newState.endgameTurns)
 
@@ -552,7 +589,7 @@ case class EndgameSolver[G <: Game](
 						val hand = newState.hands(playerTurn)
 						Log.info(s"drawing ${newState.logId(drew)} (${hand(0)}) after ${perform.fmtObj(game, playerTurn)} ${hand.map(newState.logId).mkString(",")} cards left $cardsLeft endgame turns $endgameTurns")
 
-					winnable(newGame, nextPlayerIndex, remaining, deadline, 1) match
+					winnable(newGame, nextPlayerIndex, remaining, targetScore, deadline, 1) match
 						case Left(msg) =>
 							Log.highlight(Console.YELLOW, s"} ${perform.fmtObj(game, playerTurn)} unwinnable ($msg)")
 							Frac.zero
@@ -561,12 +598,12 @@ case class EndgameSolver[G <: Game](
 							Log.highlight(Console.YELLOW, s"} ${performs.map(_.fmtObj(game, nextPlayerIndex)).mkString(", ")} prob $prob winrate $wr")
 							prob * wr
 
-	def optimizeFull(game: G, arrs: (Seq[GameArr], Seq[GameArr]), actions: Seq[(PerformAction, Seq[Identity])], playerTurn: Int, deadline: Instant, shortcut: Boolean)(using ops: GameOps[G]): Seq[(PerformAction, Frac)] =
+	def optimizeFull(game: G, arrs: (Seq[GameArr], Seq[GameArr]), actions: Seq[(PerformAction, Seq[Identity])], playerTurn: Int, targetScore: Int, deadline: Instant, shortcut: Boolean)(using ops: GameOps[G]): Seq[(PerformAction, Frac)] =
 		boundary:
 			val (undrawn, drawn) = arrs
 
 			actions.map: (perform, winnableDraws) =>
-				val winrate = actionWinrate(game, if perform.isClue then undrawn else drawn, (perform, winnableDraws), playerTurn, deadline)
+				val winrate = actionWinrate(game, if perform.isClue then undrawn else drawn, (perform, winnableDraws), playerTurn, targetScore, deadline)
 				if shortcut && winrate == Frac.one then
 					break(List((perform, winrate)))
 
@@ -574,7 +611,7 @@ case class EndgameSolver[G <: Game](
 			.toList
 			.sortBy(-_._2)
 
-	def optimize(game: G, arrs: (Seq[GameArr], Seq[GameArr]), actions: Seq[(PerformAction, Seq[Identity])], playerTurn: Int, deadline: Instant, depth: Int = 0)(using ops: GameOps[G]): WinnableResult =
+	def optimize(game: G, arrs: (Seq[GameArr], Seq[GameArr]), actions: Seq[(PerformAction, Seq[Identity])], playerTurn: Int, targetScore: Int, deadline: Instant, depth: Int = 0)(using ops: GameOps[G]): WinnableResult =
 		boundary:
 			val (undrawn, drawn) = arrs
 			val nextPlayerIndex = game.state.nextPlayerIndex(playerTurn)
@@ -601,10 +638,9 @@ case class EndgameSolver[G <: Game](
 
 					val unwinnable =
 						drew.exists(!winnableDraws.contains(_)) ||
-						newGame.state.maxScore < game.state.maxScore ||
-						newGame.state.pace < 0 ||
-						(remaining.nonEmpty && remaining.keys.forall: id =>
-							newGame.state.isCritical(id) && id.rank < newGame.state.maxRanks(id.suitIndex))
+						newGame.state.maxScore < targetScore ||
+						newGame.state.pace + (newGame.state.maxScore - targetScore) < 0 ||
+						isBottomDecked(newGame.state, remaining, targetScore)
 
 					if unwinnable then
 						calcWinrate(arrs.tail, winrate, newProb)
@@ -619,7 +655,7 @@ case class EndgameSolver[G <: Game](
 							Log.info(s"${indent(depth)}drawing ${newState.logId(drew)} (${hand(0)}) after ${perform.fmtObj(game, playerTurn)} ${hand.map(newState.logId).mkString(",")} cards left $cardsLeft endgame turns $endgameTurns")
 
 						val colour = if depth == 0 then Console.YELLOW else Console.WHITE
-						winnable(newGame, nextPlayerIndex, remaining, deadline, depth + 1) match
+						winnable(newGame, nextPlayerIndex, remaining, targetScore, deadline, depth + 1) match
 							case Left(msg) =>
 								Log.highlight(colour, s"${indent(depth)}} ${perform.fmtObj(game, playerTurn)} unwinnable ($msg)")
 								calcWinrate(arrs.tail, winrate, remProb)
@@ -650,7 +686,7 @@ case class EndgameSolver[G <: Game](
 
 				val cardsLeft = game.state.cardsLeft
 
-				if winrate == Frac.one || (bdrs.length == 1 && cardsLeft > 1 && winrate == Frac(cardsLeft - 1, cardsLeft)) then
+				if winrate == Frac.one || (targetScore == game.state.maxScore && bdrs.length == 1 && cardsLeft > 1 && winrate == Frac(cardsLeft - 1, cardsLeft)) then
 					break(Right((List(perform), winrate)))
 
 				if winrate > bestWinrate then
