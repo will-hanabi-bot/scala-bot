@@ -227,8 +227,8 @@ def importantFinesse(state: State, action: ClueAction, fps: Seq[FocusPossibility
 			else if conns.existsM { case f: FinesseConn => f.reacting == playerIndex } then
 				true
 
-			// Target can't clue themselves, unknown conns can't clue
-			else if playerIndex == receiver || conns.exists(c => c.reacting == playerIndex && !c.isInstanceOf[KnownConn]) then
+			// Target can't clue themselves, connecting players need to play
+			else if playerIndex == receiver || conns.exists(_.reacting == playerIndex) then
 				loop(state.nextPlayerIndex(playerIndex))
 
 			else
