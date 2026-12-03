@@ -2,7 +2,7 @@ package scala_bot.basics
 
 import scala_bot.utils._
 
-val VARIANTS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/packages/game/src/json/variants.json"
+val VARIANTS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/server/engine/data/variants.json"
 val COLOURS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/packages/game/src/json/suits.json"
 
 val WHITISH = "White|Gray|Light|Null".r.unanchored
