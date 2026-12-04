@@ -834,6 +834,36 @@ class TrashFinesse extends munit.FunSuite:
 		hasStatus(game, Alice, 3, CardStatus.None)
 		hasStatus(game, Alice, 4, CardStatus.None)
 
+	test("interprets trash bluff when 5 before target"):
+		val game = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("g3", "r2", "y1", "r5", "g4"),
+			Vector("b1", "g1", "r1", "y3", "y4"),
+		),
+			playStacks = Some(Vector(4, 2, 2, 0, 1))
+		)
+		.pipe(takeTurn("Alice clues red to Cathy"))
+
+		// Should be interpreted as a trash bluff.
+		assert(game.isBlindPlaying(game.state.hands(Bob.ordinal)(0)))
+		hasStatus(game, Cathy, 4, CardStatus.ChopMoved)
+		hasStatus(game, Cathy, 5, CardStatus.ChopMoved)
+
+	test("interprets trash bluff when 5 not visible"):
+		val game = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("g3", "r2", "y1", "p5", "g4"),
+			Vector("b1", "g1", "r1", "y3", "y4"),
+		),
+			playStacks = Some(Vector(4, 2, 2, 0, 1))
+		)
+		.pipe(takeTurn("Alice clues red to Cathy"))
+
+		// Should be interpreted as a trash bluff.
+		assert(game.isBlindPlaying(game.state.hands(Bob.ordinal)(0)))
+		hasStatus(game, Cathy, 4, CardStatus.ChopMoved)
+		hasStatus(game, Cathy, 5, CardStatus.ChopMoved)
+
 	test("interprets trash touch elimination on a 5"):
 		val game = setup(HGroup.atLevel(14), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
@@ -850,6 +880,22 @@ class TrashFinesse extends munit.FunSuite:
 
 		// No blind play expected as there is only one useful red card.
 		assert(!game.isBlindPlaying(game.state.hands(Cathy.ordinal)(0)))
+
+	test("doesn't interpret trash touch elimination when 5 is not visible"):
+		val game = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("b1", "g1", "r1", "y3", "y4"),
+			Vector("g3", "r2", "y1", "p5", "g4")
+		),
+			playStacks = Some(Vector(4, 2, 2, 0, 1))
+		)
+		.pipe(takeTurn("Alice clues red to Bob"))
+
+		// Bob can't see r5, so he will assume his red card is r5 instead of a trash chop move.
+		assertEquals(game.lastMove, Some(ClueInterp.Mistake))
+		hasInfs(game, None, Bob, 3, Vector("r5"))
+		hasStatus(game, Bob, 4, CardStatus.None)
+		hasStatus(game, Bob, 5, CardStatus.None)
 
 	test("interprets trash touch elimination on possible card in our hand"):
 		val game = setup(HGroup.atLevel(14), Vector(
@@ -868,6 +914,54 @@ class TrashFinesse extends munit.FunSuite:
 
 		// No blind play expected as there is only one useful red card.
 		assert(!game.isBlindPlaying(game.state.hands(Alice.ordinal)(0)))
+
+	test("interprets bluff even though we may have r5 in our hand"):
+		val game = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b1", "g1", "r1", "y3"),
+			Vector("g4", "r2", "y1", "y4"),
+			Vector("p2", "y4", "b1", "g4")
+		),
+			playStacks = Some(Vector(4, 2, 2, 0, 1)),
+			starting = Donald
+		)
+		.pipe(takeTurn("Donald clues red to Bob"))
+
+		// Should be interpreted as a trash bluff.
+		assert(game.isBlindPlaying(game.state.hands(Alice.ordinal)(0)))
+		hasStatus(game, Bob, 4, CardStatus.ChopMoved)
+
+	test("interprets bluff even though we see r5 in Bob's hand"):
+		val game = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("p2", "r5", "b1", "g4"),
+			Vector("b1", "g1", "r1", "y3"),
+			Vector("g4", "r2", "y1", "y4")
+		),
+			playStacks = Some(Vector(4, 2, 2, 0, 1)),
+			starting = Donald
+		)
+		.pipe(takeTurn("Donald clues red to Cathy"))
+
+		// Should be interpreted as a trash bluff.
+		assert(game.isBlindPlaying(game.state.hands(Alice.ordinal)(0)))
+		hasStatus(game, Cathy, 4, CardStatus.ChopMoved)
+
+	test("recognizes trash chop move touch elimination if r5 is after target"):
+		val game = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b1", "g1", "r1", "y3"),
+			Vector("p2", "r5", "b1", "g4"),
+			Vector("g4", "r2", "y1", "y4")
+		),
+			playStacks = Some(Vector(4, 2, 2, 0, 1)),
+			starting = Donald
+		)
+		.pipe(takeTurn("Donald clues red to Bob"))
+
+		// Should be interpreted as a trash chop move via touch elimination (no blind play).
+		assert(!game.isBlindPlaying(game.state.hands(Alice.ordinal)(0)))
+		hasStatus(game, Bob, 4, CardStatus.ChopMoved)
 
 	test("shouldn't interpret playing a trash finesse if the card could already be blind playing"):
 		val game = setup(HGroup.atLevel(14), Vector(
@@ -1242,27 +1336,6 @@ class TrashFinesse extends munit.FunSuite:
 		val discarded = takeTurn("Cathy discards b3", "r1")(base)
 		hasInfs(discarded, None, Alice, 5, Vector("r5", "y5", "b5", "p5"))
 		assert(!discarded.meta(discarded.state.hands(Alice.ordinal)(4)).trash)
-
-	// From robot2's perspective on https://hanab.live/shared-replay/2075519#35
-	test("recognizes that we can't use last copy as a trash finesse"):
-		val game = setup(HGroup.atLevel(14), Vector(
-			Vector("xx", "xx", "xx", "xx"),
-			Vector("y5", "y2", "r4", "p4"),
-			Vector("b4", "b3", "g2", "b3"),
-			Vector("p4", "g3", "g1", "r1")
-		),
-			playStacks = Some(Vector(3, 4, 4, 1, 3)),
-			discarded = Vector("r2", "r4", "g4", "b1", "p1", "p1", "p2")
-		)
-
-		// Alice is not allowed to trash finesse the y5 with the g2.
-		// Bob won't play due to trash touch elimination:
-		// https://hanabi.github.io/level-18#trash-touch-elimination-tte
-		// Instead, he will think he has a g5 making this a tcm.
-		// Cathy won't see the g5 and will assume it is g5.
-		val mistakeGame = takeTurn("Alice clues green to Cathy")(game)
-		hasInfs(mistakeGame, None, Cathy, 3, Vector("g5"))
-		assertEquals(mistakeGame.lastMove, Some(ClueInterp.Mistake))
 
 	// From robot1's perspective on https://hanab.live/shared-replay/2076075#9
 	test("recognizes that trash finesses cannot be layered"):

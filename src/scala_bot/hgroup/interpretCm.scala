@@ -33,13 +33,15 @@ def isTrashClue(prev: HGroup, game: HGroup, action: ClueAction, focus: Int): Boo
 	else
 		game.level >= Level.TrashMoves &&
 		usefulIds.length == 1 &&
-		state.isCritical(usefulIds.head) && (
-			!game.players(receiver).thoughts(focus).possible.contains(usefulIds.head) || (
-				giver != state.ourPlayerIndex &&
-				receiver != state.ourPlayerIndex &&
-				state.ourHand.exists(o => game.me.thoughts(o).possible.contains(usefulIds.head))
-			)
-		)
+		state.isCritical(usefulIds.head) && {
+			val id = usefulIds.head
+			playersUntil(state.numPlayers, state.nextPlayerIndex(receiver), giver).exists: p =>
+				state.hands(p).exists: o =>
+					if p == state.ourPlayerIndex then
+						game.me.thoughts(o).possible.contains(id)
+					else
+						state.deck(o).matches(id)
+		}
 
 /**
   * Checks whether a Trash Chop Move was performed.
