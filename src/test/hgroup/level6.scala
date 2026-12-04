@@ -22,6 +22,27 @@ class General extends munit.FunSuite:
 
 		hasStatus(game, Bob, 5, CardStatus.ChopMoved)
 
+	test("understands a tccm on a stomped prompt"):
+		val game = setup(HGroup.atLevel(6), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g4", "b4", "y5", "r2"),
+			Vector("p3", "y3", "b1", "b4"),
+			Vector("p4", "g1", "y1", "b5")
+		),
+			playStacks = Some(Vector(1, 2, 0, 0, 0))
+		)
+		.pipe(takeTurn("Alice clues 2 to Bob"))
+		.pipe(takeTurn("Bob clues 5 to Donald"))
+		.pipe(takeTurn("Cathy clues 3 to Alice (slots 2,3)"))
+		.tap: g =>
+			// The 3 clue could be r3 through Bob's r2, or y3 (playable now).
+			hasInfs(g, None, Alice, 2, Vector("r3", "y3"))
+		.pipe(takeTurn("Donald clues red to Bob"))
+
+		// Donald cluing red to Bob stomps the r2 prompt, proving Alice has y3 and chop moving Bob's y5.
+		hasInfs(game, None, Alice, 2, Vector("y3"))
+		hasStatus(game, Bob, 3, CardStatus.ChopMoved)
+
 	test("understands a tccm on self"):
 		val game = setup(HGroup.atLevel(6), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
