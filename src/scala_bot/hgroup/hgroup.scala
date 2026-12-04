@@ -796,7 +796,7 @@ object HGroup:
 						pre.withMove(ClueInterp.Mistake)
 					case None =>
 						val prevForPre =
-							if pre.waiting.count(wc => !wc.symmetric && !wc.ambiguousSelf) < prev.waiting.count(wc => !wc.symmetric && !wc.ambiguousSelf) then
+							if pre.waiting.length < prev.waiting.length then
 								refreshPrev(pre, beforeClueInterp = true)
 							else
 								prev

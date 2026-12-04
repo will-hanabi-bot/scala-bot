@@ -43,6 +43,26 @@ class General extends munit.FunSuite:
 		hasInfs(game, None, Alice, 2, Vector("y3"))
 		hasStatus(game, Bob, 3, CardStatus.ChopMoved)
 
+	test("understands a tccm that cancels a symmetric waiting connection"):
+		val game = setup(HGroup.atLevel(6), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r4", "g4", "r5", "y2"),
+			Vector("b3", "y3", "y3", "b4"),
+			Vector("p4", "g1", "r4", "b5")
+		),
+			starting = Donald,
+			playStacks = Some(Vector(0, 1, 2, 2, 1)),
+			init = preClue[HGroup](Bob, 4, Vector("2"))
+		)
+		.pipe(takeTurn("Donald clues 4 to Cathy"))
+		.tap: g =>
+			// Cathy's b3 is finessed for b4, while Bob's y2 + Cathy's slot 1 form a symmetric y4 connection.
+			hasStatus(g, Cathy, 1, CardStatus.Finessed)
+		.pipe(takeTurn("Alice clues yellow to Bob"))
+
+		// Cancelling the symmetric y4 connection should not prevent yellow to Bob from being a TCCM.
+		hasStatus(game, Bob, 3, CardStatus.ChopMoved)
+
 	test("understands a tccm on self"):
 		val game = setup(HGroup.atLevel(6), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
