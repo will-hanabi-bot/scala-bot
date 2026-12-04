@@ -29,9 +29,21 @@ def validBluff(game: HGroup, action: ClueAction, blind: Identity, reacting: Int,
 		else
 			!game.common.thoughts(focus).possible.exists(i => i.suitIndex == blind.suitIndex && i.rank > blind.rank))
 
+	def canIgnorePossiblyOn(o: Int): Boolean =
+		giver != state.ourPlayerIndex &&
+		game.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex)) &&
+		!game.xmeta(o).fStatus.contains(FStatus.PossiblyOn(giver)) && {
+			val wcsUsingO = game.waiting.filter(wc => !wc.symmetric && !wc.ambiguousSelf && wc.connections.exists(_.order == o))
+			wcsUsingO.nonEmpty && wcsUsingO.groupBy(_.focus).forall: (oldFocus, wcs) =>
+				val finesseInfs = IdentitySet.from(wcs.map(_.inference))
+				val nonFinesseInfs = game.common.thoughts(oldFocus).inferred.difference(finesseInfs)
+				// If oldFocus would be the same identity as blind, giver wouldn't bluff blind (duplicating oldFocus).
+				nonFinesseInfs.difference(blind).nonEmpty
+		}
+
 	val interferes = state.hands(reacting).find: o =>
 		// game.players(reacting).thoughts(o).possible.contains(truth) &&	// any f/gd should block a bluff
-		(game.isBlindPlaying(o) && (giver == state.ourPlayerIndex || !game.xmeta(o).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex)) || game.xmeta(o).fStatus.contains(FStatus.PossiblyOn(giver)))) ||
+		(game.isBlindPlaying(o) && !canIgnorePossiblyOn(o)) ||
 		game.meta(o).status == CardStatus.GentlemansDiscard
 
 	game.level >= Level.Bluffs &&

@@ -474,3 +474,126 @@ class Ambiguity extends munit.FunSuite:
 		// if the red clue may have bluffed Cathy's b1 or if the b1 is playing for the finesse.
 		// We must assume the simpler explanation.
 		hasInfs(game, None, Alice, 3, Vector("r1"))
+
+	test("doesn't treat clue as bluff when older ambiguous finesse has no non-dupe alternative"):
+		val game = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b1", "y4", "g4", "p5"),
+			Vector("r2", "r3", "g4", "g2"),
+			Vector("p1", "p2", "r4", "r1")
+		),
+			starting = Bob
+		)
+		.pipe(takeTurn("Bob clues purple to Alice (slot 4)"))
+		.pipe(takeTurn("Cathy clues 2 to Alice (slot 2)"))
+		.tap: g =>
+			// Alice's slot 4 can only be [p1, p2, p3] (no non-dupe alternative to Donald's p1).
+			// Cathy therefore cannot be bluffing Donald's p1; this must finesse Bob's b1 for b2.
+			hasStatus(g, Donald, 1, CardStatus.Finessed)
+			hasStatus(g, Bob, 1, CardStatus.Finessed)
+			hasInfs(g, None, Alice, 2, Vector("b2"))
+		.pipe(takeTurn("Donald plays p1", "y5"))
+		.pipe(takeTurn("Alice discards y3 (slot 3)"))
+		.pipe(takeTurn("Bob plays b1", "g3"))
+		.pipe(takeTurn("Cathy clues red to Donald"))
+		.pipe(takeTurn("Donald plays p2", "r5"))
+
+		hasInfs(game, None, Alice, 4, Vector("p3"))
+		hasInfs(game, None, Alice, 3, Vector("b2"))
+
+	test("keeps older multi-card finesse alive when possibly overwritten by a bluff"):
+		val base = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b1", "p5", "g4", "y4"),
+			Vector("r2", "r3", "g4", "g2"),
+			Vector("p1", "p2", "r4", "r1")
+		),
+			starting = Bob,
+			discarded = Vector("p4", "b1", "b1")
+		)
+		.pipe(takeTurn("Bob clues purple to Alice (slot 4)"))
+		.tap: g =>
+			// p4 is critical, so Alice's slot 4 can be [p1, p2, p3, p4].
+			hasInfs(g, None, Alice, 4, Vector("p1", "p2", "p3", "p4"))
+		.pipe(takeTurn("Cathy clues 2 to Alice (slot 2)"))
+		.tap: g =>
+			// Slot 2 has negative purple (so p1 disconnects from 2). Since slot 4 could be a p4 save,
+			// Cathy could be bluffing Donald's p1 for r2/y2/g2, or finessing Bob's b1 for b2.
+			hasStatus(g, Donald, 1, CardStatus.Bluffed)
+			hasStatus(g, Bob, 1, CardStatus.Finessed)
+			hasInfs(g, None, Alice, 2, Vector("r2", "y2", "g2", "b2"))
+		.pipe(takeTurn("Donald plays p1", "y5"))
+		.tap: g =>
+			// Because Bob's Turn 1 finesse still has Donald's p2 remaining, neither p3 nor b2 is cancelled yet.
+			hasInfs(g, None, Alice, 4, Vector("p3", "p4"))
+			hasInfs(g, None, Alice, 2, Vector("r2", "y2", "g2", "b2"))
+			hasStatus(g, Donald, 2, CardStatus.Finessed)
+			hasStatus(g, Bob, 1, CardStatus.Finessed)
+
+		// Branch 1: Bob plays b1 and Donald plays p2 -> confirms both finesses (b2 and p3).
+		val finesseGame = base
+			.pipe(takeTurn("Alice discards y3 (slot 3)"))
+			.pipe(takeTurn("Bob plays b1", "g3"))
+			.pipe(takeTurn("Cathy clues red to Donald"))
+			.pipe(takeTurn("Donald plays p2", "r5"))
+
+		hasInfs(finesseGame, None, Alice, 4, Vector("p3"))
+		hasInfs(finesseGame, None, Alice, 3, Vector("b2"))
+
+		// Branch 2: Bob and Donald don't blind-play -> collapses to the bluff/save interpretation.
+		val bluffGame = base
+			.pipe(takeTurn("Alice discards y3 (slot 3)"))
+			.pipe(takeTurn("Bob discards y4", "g3"))
+			.pipe(takeTurn("Cathy clues 5 to Donald"))
+			.pipe(takeTurn("Donald discards r1", "r5"))
+
+		hasInfs(bluffGame, None, Alice, 4, Vector("p4"))
+		hasInfs(bluffGame, None, Alice, 3, Vector("r2", "y2", "g2"))
+		hasStatus(bluffGame, Donald, 2, CardStatus.None)
+		hasStatus(bluffGame, Bob, 1, CardStatus.None)
+
+	test("keeps both finesse and bluff identities when single-card finesse is overwritten by an ambiguous bluff"):
+		val base = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b1", "p5", "g4", "y4"),
+			Vector("r2", "r3", "g4", "g2"),
+			Vector("p2", "y3", "r4", "r1")
+		),
+			starting = Bob,
+			playStacks = Some(Vector(0, 0, 0, 0, 1)),
+			discarded = Vector("p4", "b1", "b1")
+		)
+		.pipe(takeTurn("Bob clues purple to Alice (slot 4)"))
+		.tap: g =>
+			// Donald only has p2 (no p3), so slot 4 has [p2, p3, p4].
+			hasInfs(g, None, Alice, 4, Vector("p2", "p3", "p4"))
+		.pipe(takeTurn("Cathy clues 2 to Alice (slot 2)"))
+		.tap: g =>
+			// Cathy's 2 clue could be bluffing Donald's p2 for r2/y2/g2 OR finessing Bob's b1 for b2.
+			hasStatus(g, Donald, 1, CardStatus.Bluffed)
+			hasStatus(g, Bob, 1, CardStatus.Finessed)
+			hasInfs(g, None, Alice, 2, Vector("r2", "y2", "g2", "b2"))
+		.pipe(takeTurn("Donald plays p2", "y5"))
+		.tap: g =>
+			// Neither interpretation is proven yet: slot 4 keeps both p3 (finesse) and p4 (save),
+			// and slot 2 keeps both r2/y2/g2 (bluff) and b2 (finesse on Bob).
+			hasInfs(g, None, Alice, 4, Vector("p3", "p4"))
+			hasInfs(g, None, Alice, 2, Vector("r2", "y2", "g2", "b2"))
+			hasStatus(g, Bob, 1, CardStatus.Finessed)
+
+		// Branch 1: Bob plays b1 -> confirms slot 2 is b2 (and slot 4 still includes p3).
+		val finesseGame = base
+			.pipe(takeTurn("Alice discards y3 (slot 3)"))
+			.pipe(takeTurn("Bob plays b1", "g3"))
+
+		hasInfs(finesseGame, None, Alice, 4, Vector("p3", "p4"))
+		hasInfs(finesseGame, None, Alice, 3, Vector("b2"))
+
+		// Branch 2: Bob doesn't play b1 -> slot 2 narrows to r2/y2/g2 and Bob's b1 is reverted.
+		val bluffGame = base
+			.pipe(takeTurn("Alice discards y3 (slot 3)"))
+			.pipe(takeTurn("Bob discards y4", "g3"))
+
+		hasInfs(bluffGame, None, Alice, 4, Vector("p3", "p4"))
+		hasInfs(bluffGame, None, Alice, 3, Vector("r2", "y2", "g2"))
+		hasStatus(bluffGame, Bob, 1, CardStatus.None)
