@@ -766,6 +766,24 @@ object HGroup:
 		def interpretClue(prev: HGroup, game: HGroup, action: ClueAction): HGroup =
 			val updatedGame = game.refreshUncertain.elim()
 
+			def refreshPrev(base: HGroup, beforeClueInterp: Boolean = false) =
+				refreshWCs(
+					prev,
+					prev.copy(
+						state = prev.state.copy(turnCount = base.state.turnCount),
+						lastActions = base.lastActions,
+						moveHistory = base.moveHistory,
+						importantFinesse = base.importantFinesse,
+						savedCtx = base.savedCtx
+					),
+					action,
+					beforeClueInterp = beforeClueInterp
+				).copy(
+					state = prev.state,
+					lastActions = prev.lastActions,
+					moveHistory = prev.moveHistory
+				)
+
 			checkRevealLayer(prev, updatedGame, action).getOrElse:
 				val pre = refreshWCs(prev, updatedGame, action, beforeClueInterp = true)
 					.resetImportant(action.playerIndex)
@@ -777,7 +795,12 @@ object HGroup:
 						Log.warn(s"removed wc ${game.state.logConns(wc.connections, wc.inference)}! mistake")
 						pre.withMove(ClueInterp.Mistake)
 					case None =>
-						val interpreted = interpClue(ClueContext(prev, pre, action))
+						val prevForPre =
+							if pre.waiting.length < prev.waiting.length then
+								refreshPrev(pre, beforeClueInterp = true)
+							else
+								prev
+						val interpreted = interpClue(ClueContext(prevForPre, pre, action))
 						val updatedPre = pre.copy(importantFinesse = interpreted.importantFinesse, savedCtx = interpreted.savedCtx)
 							.withMove(interpreted.lastMove.get)
 
@@ -788,7 +811,7 @@ object HGroup:
 									g.withMove(ClueInterp.Mistake, overwrite = true)
 								else
 									Log.highlight(Console.GREEN, "----- REINTERPRETING CLUE -----")
-									val res = interpClue(ClueContext(prev, g.copy(moveHistory = g.moveHistory.dropRight(1)), action))
+									val res = interpClue(ClueContext(refreshPrev(updatedPre), g.copy(moveHistory = g.moveHistory.dropRight(1)), action))
 									Log.highlight(Console.GREEN, "----- DONE REINTERPRETING -----")
 									res
 							} {
