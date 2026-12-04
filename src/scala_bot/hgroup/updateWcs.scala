@@ -72,6 +72,7 @@ private def revert(g: HGroup, order: Int, ids: List[Identity], forceReset: Boole
 				infoLock = IdentitySetOpt.empty
 			)
 		.withMeta(order)(_.copy(status = CardStatus.None, hidden = false))
+		.withXMeta(order)(_.copy(fStatus = Nil))
 	else
 		g.withThought(order)(_.copy(inferred = newInferred))
 
@@ -216,7 +217,23 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 				.pipe: g2 =>
 					(g2, disambiguatedWcs ++ ambiguousWcs)
 			else
-				acc
+				// Check if any remaining WC's connections are now guaranteed (no longer PossiblyOn)
+				val sameFocusInfs = IdentitySet.from(sameFocusWcs.map(_.inference))
+				if sameFocusWcs.nonEmpty && currGame.common.thoughts(focus).inferred.difference(sameFocusInfs).isEmpty then
+					val updated = sameFocusWcs.foldLeft(currGame): (g2, wc) =>
+						wc.connections.foldLeft(g2): (ac, conn) =>
+							if ac.xmeta(conn.order).fStatus.isEmpty then ac else
+								val stillMaybeFinessed = sameFocusWcs.exists: w =>
+									w.turn == wc.turn &&
+									!w.connections.existsM:
+										case f: FinesseConn => f.order == conn.order
+
+								if stillMaybeFinessed then ac else
+									Log.highlight(Console.CYAN, s"removing PossiblyOn from ${conn.order} after disambiguation!")
+									ac.withXMeta(conn.order)(x => x.copy(fStatus = x.fStatus.filterNot(_.isInstanceOf[FStatus.PossiblyOn])))
+					(updated, disambiguatedWcs)
+				else
+					acc
 
 		val newWcs = retainWCs.map: w =>
 			if disambiguatedWcs.contains(w) then w.copy(ambiguousSelf = false) else w
@@ -516,6 +533,27 @@ def resolvePlayed(game: HGroup, wc: WaitingConnection, play: Int): UpdateResult 
 			)
 		)
 
+	def hasNonBluffAlt(bluffFocus: Int, bluffTurn: Int, bluffOrder: Int): Boolean =
+		val bluffInfs = IdentitySet.from:
+			game.waiting.collect:
+				case w if w.focus == bluffFocus && w.turn == bluffTurn && !w.symmetric && !w.ambiguousSelf &&
+					w.currConn.matchesP { case f: FinesseConn if f.isBluff => f.order == bluffOrder } =>
+					w.inference
+		game.common.thoughts(bluffFocus).inferred.difference(bluffInfs).nonEmpty
+
+	lazy val overwritingBluffs = game.waiting.filter: w =>
+		w.turn > wc.turn &&
+		!w.symmetric && !w.ambiguousSelf &&
+		w.currConn.matchesP:
+			case f: FinesseConn if f.isBluff => f.order == wc.currConn.order
+
+	lazy val overwritingFinesse = wc.currConn.isBluff && game.waiting.exists: w =>
+		w.turn < wc.turn &&
+		!w.symmetric && !w.ambiguousSelf &&
+		w.currConn.isInstanceOf[FinesseConn] &&
+		w.currConn.order == wc.currConn.order &&
+		(w.getNextIndex(state).isDefined || hasNonBluffAlt(wc.focus, wc.turn, wc.currConn.order))
+
 	if missedReaction then
 		if wc.currConn.isInstanceOf[FinesseConn] && stompedFinesse then
 			Log.info(s"connecting card was stomped on, not confirming finesse")
@@ -523,6 +561,16 @@ def resolvePlayed(game: HGroup, wc: WaitingConnection, play: Int): UpdateResult 
 			if nextIndex.exists(wc.connections(_).reacting == wc.currConn.reacting) then
 				Log.info(s"connection requires a self blind play, removing due to occam's razor")
 				return UpdateResult.Remove
+
+		else if wc.currConn.isInstanceOf[FinesseConn] && overwritingBluffs.nonEmpty then
+			if nextIndex.isEmpty && !overwritingBluffs.exists(b => hasNonBluffAlt(b.focus, b.turn, b.currConn.order)) then
+				Log.info(s"connecting card was overwritten by an unambiguous bluff, cancelling older finesse")
+				return UpdateResult.Remove
+			else
+				Log.info(s"connecting card was overwritten by a bluff, not confirming finesse yet")
+
+		else if wc.currConn.isInstanceOf[FinesseConn] && overwritingFinesse then
+			Log.info(s"bluff card may belong to an older finesse, not confirming bluff yet")
 
 		else if wc.currConn.isInstanceOf[PromptConn] || wc.currConn.isInstanceOf[FinesseConn] || game.level < Level.IntermediateFinesses then
 			return UpdateResult.Demonstrated(nextIndex)
