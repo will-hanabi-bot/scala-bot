@@ -840,9 +840,11 @@ object HGroup:
 			.when(_.inEarlyGame): g =>
 				// Bombing an inverted card on chop ends early game
 				val endEarlyGame = (!failed || (prev.chop(playerIndex).contains(order) && inverted)) &&
-					!state.deck(order).clued && {
+					!state.deck(order).clued &&
+					!prev.common.orderTrash(prev, order) && {
 						game.meta(order).status == CardStatus.None ||
-						game.meta(order).status == CardStatus.PermissionToDiscard
+						game.meta(order).status == CardStatus.PermissionToDiscard ||
+						game.meta(order).status == CardStatus.ChopMoved
 					}
 
 				// Write staleness if ending early game
