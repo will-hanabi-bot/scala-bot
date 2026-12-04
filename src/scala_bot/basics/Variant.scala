@@ -2,7 +2,9 @@ package scala_bot.basics
 
 import scala_bot.utils._
 
-val VARIANTS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/server/engine/data/variants.json"
+// hanabi-live removed the full variants.json catalog; live games receive variant rules inline in gameInit.
+// This test fixture is only a fallback for offline tools (replay/analyze/selfPlay/benchmark) until recipe parsing is added.
+val VARIANTS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/packages/game/test/variants.json"
 val COLOURS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/packages/game/src/json/suits.json"
 
 val WHITISH = "White|Gray|Light|Null".r.unanchored
@@ -137,6 +139,7 @@ case class Suit(
 object Variant:
 	private var variantsByName: Map[String, Variant] = Map()
 	private var variantsById: Map[Int, Variant] = Map()
+	private var variantsByRecipe: Map[String, Variant] = Map()
 	private var colours: Seq[Suit] = Seq()
 
 	def stripName(name: String) =
@@ -147,21 +150,24 @@ object Variant:
 		else
 			name
 
+	private def suitFromJSON(suitJson: ujson.Value): Suit =
+		Suit(
+			suitJson("name").str,
+			suitJson.obj.get("abbreviation").flatMap(_.strOpt.map(_.charAt(0).toLower)),
+			SuitType(suitJson("name").str)
+		)
+
 	def init(): Unit =
 		val variantsJSON = ujson.read(requests.get(VARIANTS_URL).text()).arr
 		val coloursJSON = ujson.read(requests.get(COLOURS_URL).text()).arr
 
-		colours = coloursJSON.map(suitJson =>
-			Suit(
-				suitJson("name").str,
-				suitJson.obj.get("abbreviation").flatMap(_.strOpt.map(_.charAt(0).toLower)),
-				SuitType(suitJson("name").str)
-			)
-		).toSeq
+		colours = coloursJSON.map(suitFromJSON).toSeq
 
-		val variants = variantsJSON.map(Variant.fromJSON)
+		val variantsWithRecipes = variantsJSON.map(j => (Variant.fromJSON(j), j.obj.get("recipe").map(_.str)))
+		val variants = variantsWithRecipes.map(_._1)
 		variantsByName = variants.map(v => v.name -> v).toMap
 		variantsById = variants.map(v => v.id -> v).toMap
+		variantsByRecipe = variantsWithRecipes.collect { case (v, Some(recipe)) => recipe -> v }.toMap
 
 	def apply(
 		id: Int,
@@ -176,7 +182,8 @@ object Variant:
 		pinkS: Boolean = false,
 		brownS: Boolean = false,
 		deceptiveS: Boolean = false,
-		scarce1s: Boolean = false
+		scarce1s: Boolean = false,
+		suitDefs: Seq[Suit] = Variant.colours
 	): Variant =
 		val (suits, shortForms, colourableSuits) = shorts match
 			case Some(shortForms) =>
@@ -186,7 +193,7 @@ object Variant:
 			case None =>
 				suitNames.foldLeft((Vector.empty[Suit], Vector.empty[Char], Vector.empty[Suit])):
 					case ((suits, shortForms, colourableSuits), name) =>
-						val colour = Variant.colours.find(_.name == name)
+						val colour = suitDefs.find(_.name == name).orElse(Variant.colours.find(_.name == name))
 
 						val short: Char = name match
 							case "Black" => 'k'
@@ -197,7 +204,8 @@ object Variant:
 								if !shortForms.contains(abbreviation) then
 									abbreviation
 								else
-									name.toLowerCase.find(c => !shortForms.contains(c))
+									name.toLowerCase.find(c => c.isLetter && !shortForms.contains(c))
+										.orElse(('a' to 'z').find(!shortForms.contains(_)))
 										.getOrElse:
 											throw new IllegalArgumentException(s"No unused character found for suit '$name' in $suitNames!")
 
@@ -221,25 +229,44 @@ object Variant:
 			criticalRank,
 			clueStarved, specialRank, rainbowS, whiteS, pinkS, brownS, deceptiveS, scarce1s)
 
-	def fromJSON(json: ujson.Value) =
+	def fromJSON(json: ujson.Value, suitDefs: Seq[Suit] = Variant.colours): Variant =
 		val obj = json.obj
+		val criticalRank = obj.get("criticalRanks").flatMap(_.arr.headOption.map(_.num.toInt))
+			.orElse(obj.get("criticalRank").map(_.num.toInt))
+		val specialRankObj = obj.get("specialRanks").flatMap(_.arr.headOption.map(_.obj))
+		val specialRank = specialRankObj.map(_("rank").num.toInt)
+			.orElse(obj.get("specialRank").map(_.num.toInt))
 		Variant(
 			json("id").num.toInt,
 			json("name").str,
 			json("suits").arr.map(_.str).toVector,
-			criticalRank = obj.get("criticalRank").map(_.num.toInt),
+			criticalRank = criticalRank,
 			clueStarved = obj.get("clueStarved").map(_.bool).getOrElse(false),
-			specialRank = obj.get("specialRank").map(_.num.toInt),
-			rainbowS = obj.get("specialRankAllClueColors").map(_.bool).getOrElse(false),
-			whiteS = obj.get("specialRankNoClueColors").map(_.bool).getOrElse(false),
-			pinkS = obj.get("specialRankAllClueRanks").map(_.bool).getOrElse(false),
-			brownS = obj.get("specialRankNoClueRanks").map(_.bool).getOrElse(false),
-			deceptiveS = obj.get("specialRankDeceptive").map(_.bool).getOrElse(false),
-			scarce1s = obj.get("scarceOnes").map(_.bool).getOrElse(false)
+			specialRank = specialRank,
+			rainbowS = specialRankObj.flatMap(_.get("allClueColors")).map(_.bool)
+				.orElse(obj.get("specialRankAllClueColors").map(_.bool)).getOrElse(false),
+			whiteS = specialRankObj.flatMap(_.get("noClueColors")).map(_.bool)
+				.orElse(obj.get("specialRankNoClueColors").map(_.bool)).getOrElse(false),
+			pinkS = specialRankObj.flatMap(_.get("allClueRanks")).map(_.bool)
+				.orElse(obj.get("specialRankAllClueRanks").map(_.bool)).getOrElse(false),
+			brownS = specialRankObj.flatMap(_.get("noClueRanks")).map(_.bool)
+				.orElse(obj.get("specialRankNoClueRanks").map(_.bool)).getOrElse(false),
+			deceptiveS = specialRankObj.flatMap(_.get("deceptive")).map(_.bool)
+				.orElse(obj.get("specialRankDeceptive").map(_.bool)).getOrElse(false),
+			scarce1s = obj.get("scarceOnes").map(_.bool).getOrElse(false),
+			suitDefs = suitDefs
 		)
+
+	def fromRulesJSON(json: ujson.Value): Variant =
+		val obj = json.obj
+		val suitDefs = obj.get("suits").map(_.arr.map(suitFromJSON).toSeq).getOrElse(Variant.colours)
+		fromJSON(obj("variant"), suitDefs)
 
 	def getVariant(name: String) =
 		variantsByName.get(name).getOrElse(throw new IllegalArgumentException(s"Variant '$name' not found! Were variants initialized?"))
 
 	def getVariant(id: Int) =
 		variantsById.get(id).getOrElse(throw new IllegalArgumentException(s"Variant id $id not found! Were variants initialized?"))
+
+	def getVariantByRecipeOpt(recipe: String) =
+		variantsByRecipe.get(recipe)
