@@ -2,9 +2,7 @@ package scala_bot.basics
 
 import scala_bot.utils._
 
-// hanabi-live removed the full variants.json catalog; live games receive variant rules inline in gameInit.
-// This test fixture is only a fallback for offline tools (replay/analyze/selfPlay/benchmark) until recipe parsing is added.
-val VARIANTS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/packages/game/test/variants.json"
+val VARIANTS_URL = "https://hanab.live/api/v1/variants"
 val COLOURS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/packages/game/src/json/suits.json"
 
 val WHITISH = "White|Gray|Light|Null".r.unanchored
@@ -141,6 +139,7 @@ object Variant:
 	private var variantsById: Map[Int, Variant] = Map()
 	private var variantsByRecipe: Map[String, Variant] = Map()
 	private var colours: Seq[Suit] = Seq()
+	private var coloursById: Map[String, Suit] = Map()
 
 	def stripName(name: String) =
 		if name.startsWith("Dark") then
@@ -150,24 +149,99 @@ object Variant:
 		else
 			name
 
-	private def suitFromJSON(suitJson: ujson.Value): Suit =
-		Suit(
-			suitJson("name").str,
-			suitJson.obj.get("abbreviation").flatMap(_.strOpt.map(_.charAt(0).toLower)),
-			SuitType(suitJson("name").str)
-		)
+	private def suitsFromJSON(suitJson: ujson.Value): Seq[(String, Suit)] =
+		val obj = suitJson.obj
+		val name = obj("name").str
+		val id = obj.get("id").map(_.str).getOrElse(name.toLowerCase)
+		val lightAbbr = obj.get("abbreviation").flatMap(_.strOpt.map(_.charAt(0).toLower))
+		val light = (id, Suit(name, lightAbbr, SuitType(name)))
+
+		val dark = obj.get("dark").map: darkVal =>
+			val darkObj = darkVal.obj
+			val darkName = darkObj.get("name").map(_.str).getOrElse(s"Dark $name")
+			val darkAbbr = darkObj.get("abbreviation").flatMap(_.strOpt.map(_.charAt(0).toLower))
+				.orElse(lightAbbr)
+				.orElse(Some(name.charAt(0).toLower))
+			(s"$id.dark", Suit(darkName, darkAbbr, SuitType(darkName)))
+
+		light +: dark.toSeq
 
 	def init(): Unit =
-		val variantsJSON = ujson.read(requests.get(VARIANTS_URL).text()).arr
 		val coloursJSON = ujson.read(requests.get(COLOURS_URL).text()).arr
+		val suitPairs = coloursJSON.flatMap(suitsFromJSON).toSeq
+		colours = suitPairs.map(_._2)
+		coloursById = suitPairs.toMap
 
-		colours = coloursJSON.map(suitFromJSON).toSeq
+		val variantsJSON = ujson.read(requests.get(VARIANTS_URL).text()).arr
+		val variantsWithRecipes = variantsJSON.zipWithIndex.map: (j, i) =>
+			val recipe = j.obj.get("recipe").map(_.str)
+			val variant =
+				if j.obj.contains("suits") then
+					Variant.fromJSON(j)
+				else
+					Variant.fromRecipe(i, j("name").str, recipe.get)
+			(variant, recipe)
 
-		val variantsWithRecipes = variantsJSON.map(j => (Variant.fromJSON(j), j.obj.get("recipe").map(_.str)))
 		val variants = variantsWithRecipes.map(_._1)
 		variantsByName = variants.map(v => v.name -> v).toMap
 		variantsById = variants.map(v => v.id -> v).toMap
 		variantsByRecipe = variantsWithRecipes.collect { case (v, Some(recipe)) => recipe -> v }.toMap
+
+	def fromRecipe(id: Int, name: String, recipe: String): Variant =
+		val parts = recipe.split("_")
+		val suitNames = parts.head.split("-").toVector.map: tok =>
+			val segs = tok.split("\\.")
+			val isDark = segs.drop(1).contains("dark")
+			val isRev = segs.drop(1).contains("rev")
+			val baseId = if isDark then s"${segs.head}.dark" else segs.head
+			val baseName = coloursById.get(baseId).map(_.name)
+				.getOrElse(throw new IllegalArgumentException(s"Unknown suit id '$baseId' in recipe '$recipe'!"))
+			if isRev then s"$baseName Reversed" else baseName
+
+		case class ModAcc(
+			criticalRank: Option[Int] = None,
+			clueStarved: Boolean = false,
+			specialRank: Option[Int] = None,
+			rainbowS: Boolean = false,
+			whiteS: Boolean = false,
+			pinkS: Boolean = false,
+			brownS: Boolean = false,
+			deceptiveS: Boolean = false,
+			scarce1s: Boolean = false
+		)
+
+		val mods = parts.tail.foldLeft(ModAcc()): (acc, mod) =>
+			mod match
+				case "starved" => acc.copy(clueStarved = true)
+				case "1scarce" => acc.copy(scarce1s = true)
+				case m if m.length >= 2 && m.head.isDigit =>
+					val rank = m.head - '0'
+					m.tail match
+						case "crit" => acc.copy(criticalRank = acc.criticalRank.orElse(Some(rank)))
+						case "ra"   => acc.copy(specialRank = Some(rank), rainbowS = true)
+						case "wh"   => acc.copy(specialRank = Some(rank), whiteS = true)
+						case "pi"   => acc.copy(specialRank = Some(rank), pinkS = true)
+						case "br"   => acc.copy(specialRank = Some(rank), brownS = true)
+						case "om"   => acc.copy(specialRank = Some(rank), rainbowS = true, pinkS = true)
+						case "nu"   => acc.copy(specialRank = Some(rank), whiteS = true, brownS = true)
+						case "brra" => acc.copy(specialRank = Some(rank), rainbowS = true, brownS = true)
+						case "whpi" => acc.copy(specialRank = Some(rank), whiteS = true, pinkS = true)
+						case "de"   => acc.copy(specialRank = Some(rank), deceptiveS = true)
+						case _      => acc
+				case _ => acc
+
+		Variant(
+			id, name, suitNames,
+			criticalRank = mods.criticalRank,
+			clueStarved = mods.clueStarved,
+			specialRank = mods.specialRank,
+			rainbowS = mods.rainbowS,
+			whiteS = mods.whiteS,
+			pinkS = mods.pinkS,
+			brownS = mods.brownS,
+			deceptiveS = mods.deceptiveS,
+			scarce1s = mods.scarce1s
+		)
 
 	def apply(
 		id: Int,
@@ -259,7 +333,7 @@ object Variant:
 
 	def fromRulesJSON(json: ujson.Value): Variant =
 		val obj = json.obj
-		val suitDefs = obj.get("suits").map(_.arr.map(suitFromJSON).toSeq).getOrElse(Variant.colours)
+		val suitDefs = obj.get("suits").map(_.arr.flatMap(suitsFromJSON).map(_._2).toSeq).getOrElse(Variant.colours)
 		fromJSON(obj("variant"), suitDefs)
 
 	def getVariant(name: String) =
@@ -269,4 +343,5 @@ object Variant:
 		variantsById.get(id).getOrElse(throw new IllegalArgumentException(s"Variant id $id not found! Were variants initialized?"))
 
 	def getVariantByRecipeOpt(recipe: String) =
-		variantsByRecipe.get(recipe)
+		variantsByRecipe.get(recipe).orElse:
+			Option.when(coloursById.nonEmpty)(fromRecipe(0, recipe, recipe))
