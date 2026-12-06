@@ -439,3 +439,29 @@ class LayeredFinesses extends munit.FunSuite:
 		// It is now impossible to fit both r1 and g1 in the initial finesse. r1 must be in slot 3 and g1 must be in slot 2 (previously slot 1).
 		hasInfs(game, None, Alice, 3, Vector("r1"))
 		hasInfs(game, None, Alice, 2, Vector("g1"))
+
+	test("plays into a layered prompt followed by a finesse"):
+		val game = setup(HGroup.atLevel(5), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("g4", "r4", "b4", "p4", "y4"),
+			Vector("r4", "y4", "b4", "p4", "g4")
+		),
+			starting = Cathy,
+			playStacks = Some(Vector(0, 1, 1, 0, 0)),
+			init =
+				preClue[HGroup](Alice, 2, Seq("2")) andThen
+				preClue[HGroup](Alice, 4, Seq("2"))
+		)
+		.pipe(takeTurn("Cathy clues green to Bob"))
+		.tap: g =>
+			hasInfs(g, None, Alice, 2, Vector("g2"))
+			hasStatus(g, Alice, 1, CardStatus.Finessed)
+			hasInfs(g, None, Alice, 1, Vector("g3"))
+			hasInfs(g, None, Bob, 1, Vector("g4"))
+		.pipe(takeTurn("Alice plays y2 (slot 2)"))
+
+		// After revealing slot 2 was a layered y2, Alice should prompt slot 4 as g2 and keep slot 2 (formerly slot 1) finessed as g3.
+		hasInfs(game, None, Alice, 4, Vector("g2"))
+		hasStatus(game, Alice, 2, CardStatus.Finessed)
+		hasInfs(game, None, Alice, 2, Vector("g3"))
+		hasInfs(game, None, Bob, 1, Vector("g4"))
