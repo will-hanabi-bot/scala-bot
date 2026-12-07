@@ -40,7 +40,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver().solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assertEquals(winrate, Frac.one)
 				assert(perform.isClue)
 
@@ -70,7 +71,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver().solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assertEquals(winrate, Frac.one)
 				assert(perform.isClue)
 
@@ -100,7 +102,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver().solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assertEquals(winrate, Frac.one)
 				assertEquals(perform, PerformAction.Play(game.state.hands(Alice.ordinal)(0)))
 
@@ -130,7 +133,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver().solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assertEquals(winrate, Frac.one)
 				// Alice should play p3.
 				assertEquals(perform, PerformAction.Play(game.state.hands(Alice.ordinal)(0)))
@@ -168,7 +172,8 @@ class Endgame extends munit.FunSuite:
 		// Alice plays r5.
 		EndgameSolver().solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assertEquals(winrate, Frac.one)
 				// Alice should play r4.
 				assertEquals(perform, PerformAction.Play(game.state.hands(Alice.ordinal)(4)))
@@ -198,7 +203,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver(monteCarlo = false).solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				// We win if either Bob draws y5 (and we clue), or we draw y5 (and yolo). There are 6 locations that y5 could be.
 				assertEquals(winrate, Frac(1, 3))
 				// Alice should play r3.
@@ -230,7 +236,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver(monteCarlo = false).solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assertEquals(winrate, Frac.one)
 				assert(perform match
 					case PerformAction.Colour(1, colour) => colour != Colour.Yellow.ordinal
@@ -262,7 +269,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver(monteCarlo = true).solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assertEquals(winrate, Frac.one)
 				assert(perform match
 					case PerformAction.Colour(1, colour) => colour != Colour.Yellow.ordinal
@@ -296,7 +304,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver(monteCarlo = false).solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((_, winrate)) =>
+			case Right((_, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				// We only lose if b4 is on the bottom.
 				assert(winrate > Frac(2, 3), s"got winrate $winrate, expected > 2/3")
 
@@ -321,7 +330,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver().solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assertEquals(winrate, Frac.one)
 				assert(perform match
 					case p: PerformAction.Colour => p.receiver == Bob.ordinal
@@ -352,7 +362,8 @@ class Endgame extends munit.FunSuite:
 
 		EndgameSolver().solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assert(winrate > Frac.zero)
 				assert(perform match
 					case p: PerformAction.Play => p.order == game.state.hands(Alice.ordinal)(0)

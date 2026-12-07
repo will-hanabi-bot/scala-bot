@@ -549,7 +549,7 @@ extension[G <: Game](game: G)
 									def winrate(perform: PerformAction) =
 										EndgameSolver(monteCarlo = true, timeout = Duration.ofMillis(500)).solve(g, onlyAction = Some(perform)) match
 											case Left(_) => Frac.zero
-											case Right((_, winrate)) => if winrate < Frac(1, 100) then Frac.zero else winrate
+											case Right((_, winrate, _)) => if winrate < Frac(1, 100) then Frac.zero else winrate
 
 									val suggestedWinrate = winrate(suggestedPerform)
 									val actualWinrate = winrate(PerformAction.fromAction(action))

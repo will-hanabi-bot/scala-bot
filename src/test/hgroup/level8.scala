@@ -338,7 +338,8 @@ class PositionalDiscards extends munit.FunSuite:
 
 		EndgameSolver().solve(game) match
 			case Left(msg) => throw new Exception(s"Game should be winnable! $msg")
-			case Right((perform, winrate)) =>
+			case Right((perform, winrate, targetScore)) =>
+				assertEquals(targetScore, 25)
 				assertEquals(winrate, Frac.one)
 				assertEquals(perform, PerformAction.Discard(game.state.hands(Alice.ordinal)(1)))
 

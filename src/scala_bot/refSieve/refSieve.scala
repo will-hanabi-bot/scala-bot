@@ -527,7 +527,7 @@ object RefSieve:
 							case Left(err) =>
 								Log.info(s"couldn't solve endgame: $err")
 								None
-							case Right((perform, winrate)) =>
+							case Right((perform, winrate, _)) =>
 								if winrate < Frac(1, 100) then
 									Log.info(s"winrate below 1% (${winrate.toString}), skipping")
 									None

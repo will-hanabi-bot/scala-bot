@@ -88,12 +88,13 @@ case class EndgameSolver[G <: Game](
 	/** Returns the action with the highest winrate by brute-forcing permutations of the deck.
 	  * Will not solve if there are at least 4 unique ids we haven't seen yet.
 	  * Terminates early and returns a partially-computed result if solving takes longer than 2 seconds.
+	  * If all moves have 0% winrate, retries with a lower target score.
 	  *
 	  * @param game        The game state to solve from.
 	  * @param onlyAction  Whether to only find the winrate for a particular action.
-	  * @return A tuple Right(bestAction, winrate) if a non-zero winrate is found, otherwise Left(reason).
+	  * @return A tuple Right(bestAction, winrate, targetScore) if a non-zero winrate is found, otherwise Left(reason).
 	  */
-	def solve(game: G, onlyAction: Option[PerformAction] = None)(using ops: GameOps[G]): Either[String, (PerformAction, Frac)] =
+	def solve(game: G, onlyAction: Option[PerformAction] = None)(using ops: GameOps[G]): Either[String, (PerformAction, Frac, Int)] =
 		val state = game.state
 		val maxAchievable = state.maxScore.min(state.score + state.cardsLeft + state.endgameTurns.getOrElse(state.numPlayers))
 
@@ -111,7 +112,7 @@ case class EndgameSolver[G <: Game](
 			.map(PerformAction.tryPlay(game, _))
 
 		if state.score + 1 == maxAchievable && immediatePlay.isDefined then
-			return Right((immediatePlay.get, Frac.one))
+			return Right((immediatePlay.get, Frac.one, maxAchievable))
 
 		val start = Instant.now()
 		val deadline = start.plus(timeout)
@@ -125,16 +126,17 @@ case class EndgameSolver[G <: Game](
 		Logger.setLevel(LogLevel.Off)
 
 		@annotation.tailrec
-		def attemptScore(targetScore: Int, emptyMsg: String)(attempt: Int => Either[String, (PerformAction, Frac)]): Either[String, (PerformAction, Frac)] =
+		def attemptScore(targetScore: Int, emptyMsg: String)(attempt: Int => Either[String, (PerformAction, Frac, Int)]): Either[String, (PerformAction, Frac, Int)] =
 			if targetScore <= state.score then
 				Left(emptyMsg)
 			else if Instant.now().isAfter(deadline) then
 				TIMEOUT
 			else
+				Log.highlight(Console.CYAN, s"attempting score of $targetScore")
 				attempt(targetScore) match
-					case res @ Right(_)       => res
+					case res @ Right(_)        => res
 					case err if err == TIMEOUT => TIMEOUT
-					case Left(_)              => attemptScore(targetScore - 1, emptyMsg)(attempt)
+					case Left(_)               => attemptScore(targetScore - 1, emptyMsg)(attempt)
 
 		val assumedGame = ownIds.foldLeft(game):
 			case (g, (order, id)) => id.fold(g)(g.withId(order, _))
@@ -147,15 +149,15 @@ case class EndgameSolver[G <: Game](
 		Log.info(s"unknown own $unknownOwn, cards left ${state.cardsLeft}")
 
 		if totalUnknown == 0 then
-			def solveForTargetKnown(targetScore: Int): Either[String, (PerformAction, Frac)] =
+			def solveForTargetKnown(targetScore: Int): Either[String, (PerformAction, Frac, Int)] =
 				successRate = Map()
 				winnable(assumedGame, state.ourPlayerIndex, remainingIds, targetScore, deadline)
-					.map((actions, winrate) => (actions.head, winrate))
+					.map((actions, winrate) => (actions.head, winrate, targetScore))
 
 			val res = attemptScore(maxAchievable, "couldn't find a winning strategy")(solveForTargetKnown)
 			Logger.setLevel(level)
-			res.foreach: (action, winrate) =>
-				Log.highlight(Console.MAGENTA, s"winnable! action ${action.fmt(assumedGame)} ($winrate)")
+			res.foreach: (action, winrate, targetScore) =>
+				Log.highlight(Console.MAGENTA, s"score of $targetScore achievable! action ${action.fmt(assumedGame)} ($winrate)")
 				Log.info(s"solved in ${start.until(Instant.now()).toMillis()}ms")
 			return res
 
@@ -242,9 +244,9 @@ case class EndgameSolver[G <: Game](
 					hypo.withId(order, ids(i))
 				(hypo, remaining, prob)
 
-		def solveForTarget(targetScore: Int): Either[String, (PerformAction, Frac)] =
+		def solveForTarget(targetScore: Int): Either[String, (PerformAction, Frac, Int)] =
 			if state.score + 1 == targetScore && immediatePlay.isDefined then
-				return Right((immediatePlay.get, Frac.one))
+				return Right((immediatePlay.get, Frac.one, targetScore))
 
 			successRate = Map()
 
@@ -265,7 +267,7 @@ case class EndgameSolver[G <: Game](
 							val (undrawn, drawn) = gameArrs
 							prob * actionWinrate(hypo, if perform._1.isClue then undrawn else drawn, perform, state.ourPlayerIndex, targetScore, deadline)
 
-				return Right((onlyAction.get, winrate))
+				return Right((onlyAction.get, winrate, targetScore))
 
 			val allActions =
 				for
@@ -339,7 +341,7 @@ case class EndgameSolver[G <: Game](
 			if bestWinrate == Frac.zero then
 				Left("couldn't find any winning actions")
 			else
-				Right((bestPerform, bestWinrate))
+				Right((bestPerform, bestWinrate, targetScore))
 
 		val result =
 			if onlyAction.isDefined then
@@ -348,8 +350,8 @@ case class EndgameSolver[G <: Game](
 				attemptScore(maxAchievable, "couldn't find any winning actions")(solveForTarget)
 
 		Logger.setLevel(level)
-		result.foreach: (bestPerform, bestWinrate) =>
-			Log.info(s"endgame winnable! ${bestPerform.fmt(game)} (winrate $bestWinrate)")
+		result.foreach: (bestPerform, bestWinrate, targetScore) =>
+			Log.info(s"score of $targetScore achievable! ${bestPerform.fmt(game)} (winrate $bestWinrate)")
 			Log.info(s"solved in ${start.until(Instant.now()).toMillis()}ms")
 		result
 
