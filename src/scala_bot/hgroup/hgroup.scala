@@ -215,8 +215,11 @@ case class HGroup(
 
 	def chop(playerIndex: Int) =
 		state.hands(playerIndex).findLast: o =>
-			!state.deck(o).clued &&
-			(meta(o).status == CardStatus.None || meta(o).status == CardStatus.PermissionToDiscard || !isDefinite(o))
+			!state.deck(o).clued && (
+				meta(o).status == CardStatus.None ||
+				meta(o).status == CardStatus.PermissionToDiscard ||
+				((meta(o).status == CardStatus.Finessed || meta(o).bluffed) && !isDefinite(o))
+			)
 		// If no chop seems to exist on someone other than us and they have hidden finesses to play, return the last finessed card instead.
 		.when(_.isEmpty && playerIndex != state.ourPlayerIndex && state.hands(playerIndex).exists(o => meta(o).status == CardStatus.Finessed && meta(o).hidden)): _ =>
 			state.hands(playerIndex).findLast: o =>

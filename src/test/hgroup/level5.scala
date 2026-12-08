@@ -679,3 +679,27 @@ class Ambiguity extends munit.FunSuite:
 		.pipe(takeTurn("Donald clues 5 to Bob"))
 
 		assert(badPromptBlocksFinesse.lastMove != Some(ClueInterp.Stall))
+
+	test("does not treat an unclued called-to-play card with hesitation as chop"):
+		val game = setup(HGroup.atLevel(5), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r1", "r4", "y5", "b3"),
+			Vector("y2", "g4", "r3", "p2"),
+			Vector("b4", "g2", "b3", "b5")
+		),
+			starting = Bob,
+			playStacks = Some(Vector(0, 0, 1, 0, 0))
+		)
+		.pipe(takeTurn("Bob clues green to Donald"))
+
+		val g2Order = game.state.hands(Donald.ordinal)(1)
+		assert(!game.isDefinite(g2Order))
+
+		// Simulate an unclued CalledToPlay focus (e.g. from a Trash Push) with the same hesitation WC.
+		val uncluedCalled = game
+			.withCard(g2Order)(_.copy(clued = false))
+			.withMeta(g2Order)(_.copy(status = CardStatus.CalledToPlay))
+			.withMeta(game.state.hands(Donald.ordinal)(2))(_.copy(status = CardStatus.ChopMoved))
+			.withMeta(game.state.hands(Donald.ordinal)(3))(_.copy(status = CardStatus.ChopMoved))
+
+		assertEquals(uncluedCalled.chop(Donald.ordinal), Some(game.state.hands(Donald.ordinal)(0)))
