@@ -837,32 +837,44 @@ object HGroup:
 				.copy(dcStatus = DcStatus.None)
 				.checkDDA(playerIndex, id)
 				.withMove(DiscardInterp.None)
-			.when(_.inEarlyGame): g =>
-				// Bombing an inverted card on chop ends early game
-				val endEarlyGame = (!failed || (prev.chop(playerIndex).contains(order) && inverted)) &&
-					!state.deck(order).clued && {
-						game.meta(order).status == CardStatus.None ||
-						game.meta(order).status == CardStatus.PermissionToDiscard
-					}
-
-				// Write staleness if ending early game
-				val writeStaleness = endEarlyGame &&
-					g.level >= Level.Context &&
-					prev.state.canClue
-
+			.pipe: g =>
 				// Whether cluing 1 to the discarder was blocked by this card
 				val blocked = id.exists(i => i.rank == 1 || state.variant.suits(i.suitIndex).suitType.pinkish)
 
-				g.when(_ => writeStaleness): g =>
-					g.state.hands.zipWithIndex.foldLeft(g) { case (acc, (hand, index)) =>
-						if index == playerIndex && blocked then
-							acc
-						else
-							hand.foldLeft(acc): (a, order) =>
-								a.withMeta(order): m =>
-									m.copy(staleIds = m.staleIds.union(g.state.playableSet))
-				}
-				.copy(inEarlyGame = !endEarlyGame)
+				if g.inEarlyGame then
+					// Bombing an inverted card on chop ends early game
+					val endEarlyGame = (!failed || (prev.chop(playerIndex).contains(order) && inverted)) &&
+						!state.deck(order).clued && {
+							game.meta(order).status == CardStatus.None ||
+							game.meta(order).status == CardStatus.PermissionToDiscard
+						}
+
+					// Write staleness if ending early game
+					val writeStaleness = endEarlyGame &&
+						g.level >= Level.Context &&
+						prev.state.canClue
+
+					val prevPlayer = state.lastPlayerIndex(playerIndex)
+					val ptdOnPrev = prev.lastActions(prevPlayer).isDefined
+
+					g.when(_ => writeStaleness): g =>
+						g.state.hands.zipWithIndex.foldLeft(g) { case (acc, (hand, index)) =>
+							if (index == playerIndex && blocked) || (index == prevPlayer && ptdOnPrev) then
+								acc
+							else
+								hand.foldLeft(acc): (a, order) =>
+									a.withMeta(order): m =>
+										m.copy(staleIds = m.staleIds.union(g.state.playableSet))
+					}
+					.copy(inEarlyGame = !endEarlyGame)
+				else if g.level >= Level.Context && !failed && !prev.state.deck(order).clued && blocked && prev.meta(order).staleIds.nonEmpty then
+					// Discarding a stale 1/pink card means it could have blocked a 1 clue during early game
+					val clearedStale = prev.meta(order).staleIds
+					g.state.hands(playerIndex).foldLeft(g): (a, o) =>
+						a.withMeta(o): m =>
+							m.copy(staleIds = m.staleIds.difference(clearedStale))
+				else
+					g
 			.elim()
 
 		def interpretPlay(prev: HGroup, game: HGroup, action: PlayAction): HGroup =
@@ -918,10 +930,13 @@ object HGroup:
 						game.meta(order).status == CardStatus.PermissionToDiscard
 					}
 
+				val prevPlayer = game.state.lastPlayerIndex(playerIndex)
+				val ptdOnPrev = prev.lastActions(prevPlayer).isDefined
+
 				g.when(_.level >= Level.Context && prev.state.canClue && isInverted): _ =>
-					// o1 would've blocked a 1 clue to the discarder, but everyone else is stale
+					// o1 would've blocked a 1 clue to the discarder, but everyone else (except PTD target) is stale
 					g.state.hands.zipWithIndex.foldLeft(g) { case (acc, (hand, index)) =>
-						if index == playerIndex then
+						if index == playerIndex || (index == prevPlayer && ptdOnPrev) then
 							acc
 						else
 							hand.foldLeft(acc): (a, order) =>
