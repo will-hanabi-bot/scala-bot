@@ -188,10 +188,24 @@ case class HGroup(
 	def isCM(order: Int) =
 		meta(order).cm && !state.deck(order).clued
 
-	def isDefinite(order: Int) =
-		xmeta(order).fStatus.forall: f =>
-			f != FStatus.PossiblyAmbiguous(state.ourPlayerIndex) &&
-			f != FStatus.PossiblyOn(state.ourPlayerIndex)
+	private def hasAmbiguousFStatus(order: Int) =
+		xmeta(order).fStatus.exists: f =>
+			f == FStatus.PossiblyAmbiguous(state.ourPlayerIndex) ||
+			f == FStatus.PossiblyOn(state.ourPlayerIndex)
+
+	override def isDefinite(order: Int) =
+		!hasAmbiguousFStatus(order)
+
+	override def newlyDefinite(prev: Game, order: Int): Boolean = prev match
+		case prev: HGroup =>
+			!prev.isDefinite(order) && isDefinite(order) && (
+				(!prev.state.deck(order).clued && state.deck(order).clued && meta(order).focused && prev.hasAmbiguousFStatus(order)) ||
+				waiting.exists: w =>
+					!w.symmetric && !w.ambiguousSelf &&
+					w.connections.exists(c => c.order == order && (c.isInstanceOf[FinesseConn] || c.isInstanceOf[PromptConn])) &&
+					prev.waiting.forall(_.turn < w.turn)
+			)
+		case _ => false
 
 	def chop(playerIndex: Int) =
 		state.hands(playerIndex).findLast: o =>

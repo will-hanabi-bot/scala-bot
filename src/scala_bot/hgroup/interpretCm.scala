@@ -268,7 +268,7 @@ def interpretTccm(ctx: ClueContext): Option[List[Int]] =
 			return None
 		case _ => ()
 
-	if state.heldOrders.exists(o => !prev.isBlindPlaying(o) && game.isBlindPlaying(o)) then
+	if state.heldOrders.exists(o => game.isBlindPlaying(o) && (!prev.isBlindPlaying(o) || game.newlyDefinite(prev, o))) then
 		Log.info(s"caused finesse, not tccm")
 		return None
 
