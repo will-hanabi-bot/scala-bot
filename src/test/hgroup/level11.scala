@@ -597,3 +597,28 @@ class Ambiguity extends munit.FunSuite:
 		hasInfs(bluffGame, None, Alice, 4, Vector("p3", "p4"))
 		hasInfs(bluffGame, None, Alice, 3, Vector("r2", "y2", "g2"))
 		hasStatus(bluffGame, Bob, 1, CardStatus.None)
+
+	test("does not count incidentally disambiguated finesse as newly playable"):
+		val beforeClue = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r1", "y4", "y5", "g4"),
+			Vector("r5", "b4", "p5", "g4"),
+			Vector("r2", "b4", "p4", "p4")
+		),
+			starting = Cathy
+		)
+		.pipe(takeTurn("Cathy clues 3 to Alice (slot 1)"))
+		.pipe(takeTurn("Donald clues 5 to Alice (slot 4)"))
+		.pipe(takeTurn("Alice clues 5 to Cathy"))
+		.pipe(takeTurn("Bob plays r1", "y3"))
+
+		val donaldR2 = beforeClue.state.hands(Donald.ordinal)(0)
+		assert(!beforeClue.isDefinite(donaldR2))
+
+		val afterClue = beforeClue.pipe(takeTurn("Cathy clues yellow to Alice (slots 2,3)"))
+		assert(afterClue.isDefinite(donaldR2))
+		assert(!afterClue.newlyDefinite(beforeClue, donaldR2))
+
+		val (blindPlays, playables) = playablesResult(beforeClue, afterClue)
+		assert(!blindPlays.contains(donaldR2))
+		assert(!playables.contains(donaldR2))

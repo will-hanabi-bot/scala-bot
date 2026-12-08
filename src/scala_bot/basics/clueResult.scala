@@ -147,7 +147,7 @@ def badTouchResult(prev: Game, game: Game, action: ClueAction) =
   */
 def playablesResult(prev: Game, game: Game) =
 	game.me.hypoPlays.foldLeft((List[Int](), List[Int]())) { case ((blindPlays, playables), order) =>
-		val newlyDefinite = !prev.isDefinite(order) && game.isDefinite(order)
+		val newlyDefinite = game.newlyDefinite(prev, order)
 		val badPlayable = !newlyDefinite && (
 			prev.me.hypoPlays.contains(order) ||
 			game.me.thoughts(order).id(infer = true).exists: id =>
