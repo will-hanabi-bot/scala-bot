@@ -233,7 +233,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 		.flatMap:
 			connect(ctx, _, initialLooksDirect, thinksStall)
 
-	val hasNormalBluff = normalFocusPoss.exists(_.isBluff)
+	val hasNormalBluff = normalFocusPoss.exists(nfp => nfp.isBluff && !explainedByOwnHand(game, action, focus, nfp.ids))
 	val rawTrashFocusPoss = connectTrashFinesses(ctx, initialLooksDirect, thinksStall, savePoss = savePoss).filterNot: fp =>
 		hasNormalBluff && fp.connections.headOption.exists(c => c.isInstanceOf[FinesseConn] && c.reacting == state.nextPlayerIndex(giver))
 

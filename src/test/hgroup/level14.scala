@@ -1403,3 +1403,56 @@ class TrashFinesse extends munit.FunSuite:
 		// This should finesse slot 1 as b1.
 		hasStatus(game, Alice, 1, CardStatus.Finessed)
 		hasInfs(game, None, Alice, 1, Vector("b1"))
+
+	test("recognizes trash bluff when the only unplayable useful card is visible in a 4th player's hand"):
+		// p3 on stack, Donald holds p5 (clued 5, not known purple): giver, bob, and receiver all see p5 in Donald's hand,
+		// so only p4 (playable) remains useful -> Trash Bluff works.
+		val asGiver = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g1", "y5", "p4", "p4"),
+			Vector("g3", "r3", "r4", "p2"),
+			Vector("r2", "y3", "g4", "p5")
+		),
+			playStacks = Some(Vector(1, 0, 0, 1, 3)),
+			discarded = Vector("p1", "p1"),
+			init = preClue[HGroup](Donald, 4, Seq("5"))
+		)
+		.pipe(takeTurn("Alice clues purple to Cathy"))
+
+		assertEquals(asGiver.lastMove, Some(ClueInterp.Play))
+		hasStatus(asGiver, Bob, 1, CardStatus.Bluffed)
+		assert(asGiver.meta(asGiver.state.hands(Cathy.ordinal)(3)).trash)
+
+		val asBob = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g3", "r3", "r4", "p2"),
+			Vector("r2", "y3", "g4", "p5"),
+			Vector("r5", "b3", "y4", "g4")
+		),
+			starting = Donald,
+			playStacks = Some(Vector(1, 0, 0, 1, 3)),
+			discarded = Vector("p1", "p1"),
+			init = preClue[HGroup](Cathy, 4, Seq("5"))
+		)
+		.pipe(takeTurn("Donald clues purple to Bob"))
+
+		assertEquals(asBob.lastMove, Some(ClueInterp.Play))
+		hasStatus(asBob, Alice, 1, CardStatus.Bluffed)
+		assertEquals(asBob.takeAction.unsafeRunSync(), PerformAction.Play(asBob.state.hands(Alice.ordinal)(0)))
+
+		val asObserver = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r5", "b3", "y4", "g4"),
+			Vector("g1", "y5", "p4", "p4"),
+			Vector("g3", "r3", "p2", "r4")
+		),
+			starting = Bob,
+			playStacks = Some(Vector(1, 0, 0, 1, 3)),
+			discarded = Vector("p1", "p1"),
+			init = preClue[HGroup](Alice, 4, Seq("5"))
+		)
+		.pipe(takeTurn("Bob clues purple to Donald"))
+		.pipe(takeTurn("Cathy plays g1", "b4"))
+
+		assert(asObserver.meta(asObserver.state.hands(Donald.ordinal)(2)).trash)
+		hasStatus(asObserver, Donald, 4, CardStatus.ChopMoved)

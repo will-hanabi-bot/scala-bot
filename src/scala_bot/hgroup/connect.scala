@@ -725,6 +725,46 @@ def hasSymmetricConn(game: HGroup, conns: Seq[Connection]): Boolean =
 		case conn =>
 			!matchesIds(conn.order, conn.ids)
 
+/** Counts copies of `id` visible to all three clue participants (giver, bob, and receiver):
+  * cards in a 4th/5th player's hand are visible to all three, whereas cards in giver/bob/receiver's
+  * hands are only mutually known if commonly known.
+  */
+private def visibleToAllParticipants(game: HGroup, action: ClueAction, focus: Int, id: Identity): Int =
+	val (common, state) = (game.common, game.state)
+	val giver = action.giver
+	val bob = state.nextPlayerIndex(giver)
+	val receiver = action.receiver
+
+	state.baseCount(id.toOrd) + (0 until state.numPlayers).summing: p =>
+		state.hands(p).count: o =>
+			if o == focus then false
+			else if p == giver || p == bob || p == receiver then
+				common.thoughts(o).matches(id)
+			else
+				state.deck(o).matches(id) || common.thoughts(o).matches(id)
+
+/** Identities in `common.thoughts(focus).possible` still possible in mutual empathy of giver, bob, and receiver. */
+def participantEmpathyPoss(game: HGroup, action: ClueAction, focus: Int): IdentitySet =
+	game.common.thoughts(focus).possible.filter: id =>
+		visibleToAllParticipants(game, action, focus, id) < game.state.cardCount(id.toOrd)
+
+/** Whether we are a 4th/5th player (neither giver, bob, nor receiver) whose own hand could hide
+  * all remaining copies of every identity in `ids`.
+  */
+def explainedByOwnHand(game: HGroup, action: ClueAction, focus: Int, ids: IdentitySet): Boolean =
+	val state = game.state
+	val giver = action.giver
+	val bob = state.nextPlayerIndex(giver)
+	val receiver = action.receiver
+
+	state.ourPlayerIndex != giver &&
+	state.ourPlayerIndex != bob &&
+	state.ourPlayerIndex != receiver &&
+	ids.nonEmpty &&
+	ids.forall: id =>
+		val missing = state.cardCount(id.toOrd) - visibleToAllParticipants(game, action, focus, id)
+		missing > 0 && state.ourHand.count(game.me.thoughts(_).possible.contains(id)) >= missing
+
 def findTrashFinesses(ctx: ClueContext, connections: List[Connection], ambiguous: Boolean = false): List[FocusPossibility] =
 	val ClueContext(prev, game, action, _) = ctx
 	val (common, state) = (game.common, game.state)
@@ -762,7 +802,7 @@ def findTrashFinesses(ctx: ClueContext, connections: List[Connection], ambiguous
 
 	// If there are plays before the target, check if the play would prove it trash.
 	val playablesRemaining =
-		val base = focusThoughts.possible.difference(state.trashSet)
+		val base = participantEmpathyPoss(game, action, focus).difference(state.trashSet)
 		lastConn match
 			case None =>
 				base
@@ -776,7 +816,7 @@ def findTrashFinesses(ctx: ClueContext, connections: List[Connection], ambiguous
 				base.filter: id =>
 					!conn.ids.forall(cid => cid.suitIndex != id.suitIndex || cid.rank >= id.rank)
 
-	val noConnectingPlay = playablesRemaining.isEmpty
+	val noConnectingPlay = playablesRemaining.isEmpty || explainedByOwnHand(game, action, focus, playablesRemaining)
 	val tfConnections = finalizeConns(connections, givenByUs = giver == state.ourPlayerIndex)
 
 	def trashWithReverse(revConns: List[Connection]) =
@@ -864,7 +904,7 @@ def connectTrashFinesses(ctx: ClueContext, looksDirect: Boolean, thinksStall: Fa
 				val possibleBluff = !preferOwn &&
 					state.nextPlayerIndex(giver) == state.ourPlayerIndex &&
 					!prev.isBlindPlaying(ownFinesse) &&
-					common.thoughts(focus).possible.difference(state.trashSet.union(state.playableSet)).isEmpty
+					participantEmpathyPoss(game, action, focus).difference(state.trashSet.union(state.playableSet)).isEmpty
 
 				if possibleBluff then
 					val bluffableIds = common.thoughts(ownFinesse).possible.intersect(state.playableSet)
