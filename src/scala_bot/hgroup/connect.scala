@@ -198,9 +198,14 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 			PlayableConn(reacting, order, id, linked = clued.toList)
 
 	def tryPrompt(order: Int) =
-		opts.findOwn.map(game.players(_).thoughts(order).id()).getOrElse(state.deck(order).id()) match
+		val knownId = opts.findOwn
+			.map(game.players(_).thoughts(order).id())
+			.getOrElse(state.deck(order).id())
+			.orElse(Option.when(game.future(order).length == 1)(game.future(order).head))
+
+		knownId match
 			case None =>
-				Option.when(opts.findOwn.exists(game.players(_).thoughts(order).possible.contains(id)))
+				Option.when(opts.findOwn.exists(own => game.players(own).thoughts(order).possible.contains(id) && game.future(order).contains(id)))
 					(PromptConn(reacting, order, id))
 
 			case Some(promptId) =>
