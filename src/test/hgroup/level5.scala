@@ -81,6 +81,30 @@ class General extends munit.FunSuite:
 		// Note: slot 3 has moved to slot 4
 		hasInfs(game, None, Alice, 4, Vector("r4"))
 
+	test("understands a delayed finesse starting with a known play"):
+		val game = setup(HGroup.atLevel(5), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r2", "y1", "g2", "g3"),
+			Vector("g1", "r1", "y2", "g5"),
+			Vector("r1", "b1", "p2", "g1")
+		))
+		.pipe(takeTurn("Alice clues red to Bob"))
+		.tap:g =>
+			hasStatus(g, Donald, 1, CardStatus.Finessed)
+		.pipe(takeTurn("Bob clues 5 to Cathy"))
+		.pipe(takeTurn("Cathy clues green to Alice (slot 4)"))
+		.tap:g =>
+			hasInfs(g, None, Alice, 4, Vector("g1"))
+		.pipe(takeTurn("Donald clues 3 to Bob"))
+
+		// Bob is finessed.
+		hasStatus(game, Bob, 2, CardStatus.Finessed)
+		hasInfs(game, None, Bob, 4, Vector("y3", "g3"))
+
+		// Donald gave a finesse that depends on Alice playing first,
+		// so Bob is still finessed.
+		hasStatus(game, Donald, 1, CardStatus.Finessed)
+
 	test("understands a fake delayed finesse"):
 		val game = setup(HGroup.atLevel(5), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
