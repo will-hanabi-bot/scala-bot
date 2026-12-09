@@ -412,6 +412,29 @@ class Stalling extends munit.FunSuite:
 		val stallGame = takeTurn("Alice clues 3 to Cathy")(game)
 		assertEquals(stallGame.lastMove, Some(ClueInterp.PlayLooksSave))
 
+	test("ends early game when an unclued chop-moved card is discarded"):
+		val game = setup(HGroup.atLevel(9), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("p5", "y4", "g4", "r1", "b3"),
+			Vector("r2", "y4", "g4", "b4", "p4")
+		),
+			playStacks = Some(Vector(1, 1, 1, 1, 1)),
+			clueTokens = 4,
+			init = preClue(Cathy, 1, Vector("red"))
+		)
+		.pipe(takeTurn("Alice clues 1 to Bob"))				// TCM on b3
+		.tap: g =>
+			hasStatus(g, Bob, 5, CardStatus.ChopMoved)
+			assertEquals(g.inEarlyGame, true)
+		.pipe(takeTurn("Bob discards b3", "y3"))			// discards unclued CM'd card
+		.tap: g =>
+			assertEquals(g.inEarlyGame, false)
+		.pipe(takeTurn("Cathy plays r2", "p3"))				// clears DDA
+
+		// Early game has ended, so Alice should discard chop instead of 5 stalling Bob's p5.
+		assertEquals(game.takeAction.unsafeRunSync(), PerformAction.Discard(game.state.hands(Alice.ordinal)(4)))
+		assertEquals(takeTurn("Alice clues 5 to Bob")(game).lastMove, Some(ClueInterp.Mistake))
+
 class DoubleDiscardAvoidance extends munit.FunSuite:
 	override def beforeAll() = Logger.setLevel(LogLevel.Off)
 
