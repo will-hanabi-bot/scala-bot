@@ -1017,6 +1017,10 @@ object HGroup:
 									game.me.thoughts(c).possible.contains(id) &&
 									visibleFind(state, game.me, id, infer = true).isEmpty
 
+							val mustEarlyGameClue = !screamAt1Clue && game.earlyGameClue(state.ourPlayerIndex).exists: clue =>
+								Log.highlight(Console.YELLOW, s"prefer clue in early game! (found ${clue.fmt(state)})")
+								true
+
 							val canDiscardChop =
 								chop.isDefined &&
 								!cantDiscard &&
@@ -1026,12 +1030,6 @@ object HGroup:
 									((!state.canClue || allPlays.isEmpty) && noKtToDiscard) ||
 									state.clueTokens == 0 ||
 									screamAt1Clue
-								} &&
-								{
-									screamAt1Clue ||
-									game.earlyGameClue(state.ourPlayerIndex).fold(true): clue =>
-										Log.highlight(Console.YELLOW,s"must clue in early game! (found ${clue.fmt(state)})")
-										false
 								}
 
 							Log.highlight(Console.YELLOW, s"can discard chop: ${canDiscardChop}")
@@ -1044,7 +1042,13 @@ object HGroup:
 									// Penalize discarding in DDA by 13: exceeds non-critical losses (e.g. -10 pace, -6 per 2)
 									// while staying below a critical loss (-15 - scoreLoss in evalState) so we still discard
 									// when every alternative loses a critical or is a mistake.
-									val value = evalAction(game, action) - (if inDDA then 13 else 0)
+									// Penalize discarding in early game when a clue is available by 5: exceeds normal
+									// clue-vs-discard differences while staying below losing a 2 (-6), pace (-10), or a critical.
+									val penalty =
+										if inDDA then 13
+										else if mustEarlyGameClue then 5
+										else 0
+									val value = evalAction(game, action) - penalty
 									as :+ (PerformAction.tryDiscard(game, chop.get), action, value)
 
 							if allActions.isEmpty then

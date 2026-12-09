@@ -362,6 +362,27 @@ class Stalling extends munit.FunSuite:
 		val finesse = takeTurn("Bob clues red to Cathy")(game)
 		assertEquals(finesse.lastMove, Some(ClueInterp.Play))
 
+	test("discards in early game instead of leaving a locked next player at 0 clues"):
+		val game = setup(HGroup.atLevel(9), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r5", "r2", "y5", "b2"),
+			Vector("g4", "p3", "r4", "b4"),
+			Vector("g2", "p5", "b3", "g4")
+		),
+			playStacks = Some(Vector(0, 0, 1, 0, 0)),
+			clueTokens = 1,
+			init =
+				preClue[HGroup](Bob, 1, Seq("5")) andThen
+				preClue[HGroup](Bob, 2, Seq("2")) andThen
+				preClue[HGroup](Bob, 3, Seq("5")) andThen
+				preClue[HGroup](Bob, 4, Seq("2")) andThen
+				preClue[HGroup](Donald, 2, Seq("purple"))
+		)
+
+		assert(game.inEarlyGame)
+		assert(game.earlyGameClue(Alice.ordinal).isDefined)
+		assertEquals(game.takeAction.unsafeRunSync(), PerformAction.Discard(game.state.hands(Alice.ordinal)(3)))
+
 	// Removed -- No play clues with 5
 	// test("respects potentially having a clue in their hand when interpreting a stall"):
 	// 	val game = setup(HGroup.atLevel(9), Vector(
