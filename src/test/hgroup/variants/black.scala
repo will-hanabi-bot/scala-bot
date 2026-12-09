@@ -514,3 +514,36 @@ class Black extends munit.FunSuite:
 
 		// Filling in the ancillary 4 as non-critical b4 disproves Florrat Save, narrowing slot 5 to r4.
 		hasInfs(narrowed, None, Alice, 5, Vector("r4"))
+
+	test("clears k2 save link when black clue bluffs another player"):
+		val base = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b3", "b1", "r2", "y2"),
+			Vector("r3", "r4", "y5", "g4"),
+			Vector("r1", "g3", "g1", "b2")
+		),
+			starting = Cathy,
+			variant = TestVariant.Black5,
+			clueTokens = 4
+		)
+		.pipe(takeTurn("Cathy clues black to Alice (slot 4)"))
+
+		// If Donald blind-plays r1 (a bluff), the clue was not a Black 2 Save so k2 must not be eliminated later.
+		val bluffed = base
+			.pipe(takeTurn("Donald plays r1", "g2"))
+			.tap: g =>
+				assert(g.common.saveLinks.isEmpty)
+				hasInfs(g, None, Alice, 4, Vector("k2"))
+			.pipe(takeTurn("Alice discards g1 (slot 3)"))
+			.pipe(takeTurn("Bob discards y2", "r4"))
+			.pipe(takeTurn("Cathy discards g4", "y3"))
+			.pipe(takeTurn("Donald discards b2", "b3"))
+			.pipe(takeTurn("Alice discards y4 (slot 3)"))
+
+		hasInfs(bluffed, None, Alice, 4, Vector("k2"))
+
+		// If Donald does not blind-play, the clue remains a save and k2 is preserved until disproven.
+		val saved = base
+			.pipe(takeTurn("Donald clues 5 to Cathy"))
+
+		hasInfs(saved, None, Alice, 4, Vector("k1", "k2", "k3", "k4"))

@@ -323,7 +323,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 					!knownDupe(focus, inf)
 				.flatMap(connect(ctx, _, initialLooksDirect, thinksStall))
 				.collect:
-					case fp if fp.connections.exists(c => !c.isInstanceOf[KnownConn] || g.isBlindPlaying(c.order)) && !fp.isBluff && fp.connections.forall(_.reacting != receiver) =>
+					case fp if fp.connections.exists(c => !c.isInstanceOf[KnownConn] || g.isBlindPlaying(c.order)) && fp.connections.forall(_.reacting != receiver) =>
 						WaitingConnection(fp.connections, giver, receiver, state.turnCount, focus, fp.id, ambiguousSelf = true)
 
 		g.copy(
