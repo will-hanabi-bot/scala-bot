@@ -547,3 +547,56 @@ class Black extends munit.FunSuite:
 			.pipe(takeTurn("Donald clues 5 to Cathy"))
 
 		hasInfs(saved, None, Alice, 4, Vector("k1", "k2", "k3", "k4"))
+
+	test("doesn't relax black k2 save when all other 2s are already trash"):
+		// All non-black 2s are played, so a 2 clue to Cathy (touching y2, b2, and chop k2) makes the non-chop 2s
+		// known trash and does not violate Good Touch Principle. Thus black to Cathy cannot be a k2 save and bluffs Alice.
+		val asBluffed = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b4", "r1", "y3", "b1"),
+			Vector("r4", "y2", "b2", "k2"),
+			Vector("y5", "r1", "r2", "k3")
+		),
+			starting = Donald,
+			variant = TestVariant.Black5,
+			playStacks = Some(Vector(4, 4, 4, 5, 0)),
+			clueTokens = 3
+		)
+		.pipe(takeTurn("Donald clues black to Cathy"))
+
+		hasStatus(asBluffed, Alice, 1, CardStatus.Bluffed)
+		assertEquals(asBluffed.lastMove, Some(ClueInterp.Play))
+
+		// From the receiver's perspective, when all non-black 2s are already played and no bluff is available,
+		// k2 is excluded immediately (no conditional save link is created).
+		val asReceiver = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("b4", "r1", "y3", "b1"),
+			Vector("y5", "r1", "r2", "g3"),
+			Vector("r4", "y2", "b2", "g4")
+		),
+			starting = Donald,
+			variant = TestVariant.Black5,
+			playStacks = Some(Vector(4, 4, 4, 5, 0)),
+			clueTokens = 3
+		)
+		.pipe(takeTurn("Donald clues black to Alice (slot 4)"))
+
+		assert(asReceiver.common.saveLinks.isEmpty)
+		hasInfs(asReceiver, None, Alice, 4, Vector("k1", "k3", "k4"))
+
+		// From the giver's perspective, black to Cathy with Bob holding playable g5 is a valid bluff for k2.
+		val asGiver = setup(HGroup.atLevel(11), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g5", "r1", "y3", "b1"),
+			Vector("r4", "y2", "b2", "k2"),
+			Vector("b4", "r1", "r2", "g3")
+		),
+			variant = TestVariant.Black5,
+			playStacks = Some(Vector(4, 4, 4, 5, 0)),
+			clueTokens = 3
+		)
+		.pipe(takeTurn("Alice clues black to Cathy"))
+
+		hasStatus(asGiver, Bob, 1, CardStatus.Bluffed)
+		assertEquals(asGiver.lastMove, Some(ClueInterp.PlayLooksSave))

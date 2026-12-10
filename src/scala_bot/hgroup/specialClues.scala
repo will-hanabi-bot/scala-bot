@@ -124,10 +124,16 @@ def colourSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 		if !rankClueUnavailable && !filledIn && !importantNegInfo && !unconditionalMulti then
 			// Exception 2: required to avoid violating Good Touch Principle (and/or conditional critical rainbow)
 			val rankClue = BaseClue(ClueKind.Rank, rank)
-			val uncluedOthers = FastBitSet.from(state.hands(receiver).filter(o => o != focus && !state.deck(o).clued))
 			val rankTouchedIds = state.allIds.filter(state.variant.idTouched(_, rankClue))
+			val rankUsefulIds = rankTouchedIds.difference(state.trashSet).difference(id)
+			// Touching an unclued card with rankClue only violates Good Touch Principle if it wouldn't be immediately known trash.
+			val uncluedOthers = FastBitSet.from:
+				state.hands(receiver).filter: o =>
+					o != focus &&
+					!state.deck(o).clued &&
+					prev.common.thoughts(o).possible.intersect(rankUsefulIds).exists(!prev.common.isDuped(prev, _, o))
 			val trashIds = rankTouchedIds.intersect(state.trashSet)
-			val usefulIds = rankTouchedIds.difference(state.trashSet).difference(id).filter(i => state.cardCount(i.toOrd) >= 2)
+			val usefulIds = rankUsefulIds.filter(i => state.cardCount(i.toOrd) >= 2)
 			val touchedAtClue = state.heldOrders.filter: o =>
 				o != focus &&
 				prev.isTouched(o) &&
