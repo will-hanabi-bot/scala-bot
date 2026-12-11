@@ -439,3 +439,27 @@ class LayeredFinesses extends munit.FunSuite:
 		// It is now impossible to fit both r1 and g1 in the initial finesse. r1 must be in slot 3 and g1 must be in slot 2 (previously slot 1).
 		hasInfs(game, None, Alice, 3, Vector("r1"))
 		hasInfs(game, None, Alice, 2, Vector("g1"))
+
+	test("recognizes a layered finesse behind clued playables after they are disproved"):
+		// Adapted from https://hanab.live/shared-replay/2095687#3
+		val game = setup(HGroup.atLevel(5), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("y1", "r4", "g4", "y5"),
+			Vector("r2", "r3", "b2", "g3"),
+			Vector("r4", "r1", "b2", "g2")
+		),
+			starting = Donald
+		)
+		.pipe(takeTurn("Donald clues 1 to Alice (slots 1,2,4)"))
+		.pipe(takeTurn("Alice plays y1 (slot 2)"))
+		.pipe(takeTurn("Bob clues 4 to Donald"))
+		.pipe(takeTurn("Cathy clues blue to Donald"))
+		.pipe(takeTurn("Donald discards g2", "b4"))
+		.pipe(takeTurn("Alice plays b1 (slot 2)"))
+		.pipe(takeTurn("Bob clues green to Alice (slots 3,4)"))
+		.pipe(takeTurn("Cathy discards g3", "p4"))
+		.pipe(takeTurn("Donald plays b2", "p5"))
+
+		// Neither of Alice's clued 1s was r1, and Donald passed on his r1, so Alice's finesse slot (now slot 2) must be r1.
+		hasInfs(game, None, Alice, 2, Vector("r1"))
+		hasStatus(game, Alice, 2, CardStatus.Finessed)
