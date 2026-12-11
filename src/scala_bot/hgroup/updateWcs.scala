@@ -11,6 +11,7 @@ enum UpdateResult:
 	case Complete
 	case Keep
 	case Advance(nextIndex: Int, skipped: Boolean = false)
+	case ReplaceHead(conn: Connection)
 	case Demonstrated(nextIndex: Option[Int], skipped: Boolean = false)
 	case AmbiguousPassback
 	case SelfPassback
@@ -19,18 +20,31 @@ def checkRevealLayer(prev: HGroup, game: HGroup, action: ClueAction) =
 	val state = game.state
 	val ClueAction(giver, receiver, _, clue) = action
 
-	val revealed = state.hands(receiver).find: o =>
+	val revealedLayer = state.hands(receiver).find: o =>
 		val status = prev.meta(o).status
 
 		(!prev.state.deck(o).clued && (status == CardStatus.Finessed || status == CardStatus.GentlemansDiscard)) &&
 		!prev.common.thoughts(o).reset &&
 		game.common.thoughts(o).reset
 
-	// If revealed a layered finesse, replay with this future knowledge
-	revealed.flatMap: o =>
+	val revealedPlayable = Option.when(receiver == state.ourPlayerIndex):
+		state.hands(receiver).find: o =>
+			prev.state.deck(o).clued &&
+			game.future(o).difference(game.common.thoughts(o).possible).nonEmpty &&
+			prev.waiting.exists: wc =>
+				wc.connections.exists:
+					case p: PlayableConn if p.reacting == receiver && (p.order == o || p.linked.contains(o)) =>
+						val orders = if p.linked.nonEmpty then p.linked else List(p.order)
+						orders.forall: l =>
+							game.future(l).intersect(game.common.thoughts(l).possible).intersect(p.ids).isEmpty
+					case _ => false
+	.flatten
+
+	// If revealed a layered finesse or disproved a promised playable connection, replay with this future knowledge
+	revealedLayer.orElse(revealedPlayable).flatMap: o =>
 		Log.highlight(Console.CYAN, s"revealed additional information about $o! (expected ${prev.common.strInfs(state, o)})")
 		game.copy(
-			future = game.future.updated(o, game.common.thoughts(o).possible)
+			future = game.future.updated(o, game.future(o).intersect(game.common.thoughts(o).possible))
 		)
 		.replay(state.deck(o).turnDrawn)
 		.toOption
@@ -106,6 +120,9 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 					wcs = struct.wcs :+ wc.copy(connections = conns.drop(nextIndex)),
 					toRemove = struct.toRemove :++ (if !skipped then struct.toRemove else conns.take(nextIndex)),
 				)
+
+			case UpdateResult.ReplaceHead(conn) =>
+				struct.copy(wcs = struct.wcs :+ wc.copy(connections = conn +: conns.tail))
 
 			case UpdateResult.AmbiguousPassback =>
 				struct.copy(wcs = struct.wcs :+ wc.copy(ambiguousPassback = true))
@@ -209,12 +226,13 @@ def refreshWCs(prev: HGroup, game: HGroup, action: Action, beforeClueInterp: Boo
 				// TODO: Only write the next-simplest connections, not all of them?
 				val ambiguousWcs = sameFocusWcs.filter(_.ambiguousSelf)
 
-				Log.error(s"assigning previously-ambiguous connections on $focus to ${ambiguousWcs.map(w => g.state.logId(w.inference))}")
-				assignConns(currGame, action, ambiguousWcs.map(wc => FocusPossibility(wc.inference, wc.connections, ClueInterp.Play, symmetric = wc.symmetric)), focus, retroactive = true)
-					.withThought(focus): t =>
-						t.copy(inferred = t.possible.intersect(ambiguousWcs.map(_.inference)))
-				.pipe: g2 =>
-					(g2, disambiguatedWcs ++ ambiguousWcs)
+				if ambiguousWcs.isEmpty then acc else
+					Log.error(s"assigning previously-ambiguous connections on $focus to ${ambiguousWcs.map(w => g.state.logId(w.inference))}")
+					assignConns(currGame, action, ambiguousWcs.map(wc => FocusPossibility(wc.inference, wc.connections, ClueInterp.Play, symmetric = wc.symmetric)), focus, retroactive = true)
+						.withThought(focus): t =>
+							t.copy(inferred = t.possible.intersect(ambiguousWcs.map(_.inference)))
+					.pipe: g2 =>
+						(g2, disambiguatedWcs ++ ambiguousWcs)
 			else
 				acc
 
@@ -267,7 +285,7 @@ def updateWc(prev: HGroup, game: HGroup, action: Action, wc: WaitingConnection, 
 		Log.warn(s"connection was clued directly, cancelling")
 		UpdateResult.Remove
 
-	else if (wc.ambiguousSelf && wc.currConn.reacting == state.ourPlayerIndex) || beforeClueInterp then
+	else if (wc.ambiguousSelf && wc.currConn.reacting == state.ourPlayerIndex && (state.hands(reacting).contains(wc.currConn.order) || !(wc.currConn.isInstanceOf[PlayableConn] || wc.currConn.isInstanceOf[KnownConn]))) || beforeClueInterp then
 		UpdateResult.Keep
 
 	else if otherPlay(game, action, wc) then
@@ -289,8 +307,20 @@ def updateWc(prev: HGroup, game: HGroup, action: Action, wc: WaitingConnection, 
 				resolveRetained(prev, game, action, wc)
 		else
 			action match
-				case PlayAction(_, order, _) =>
-					resolvePlayed(game, wc, order)
+				case PlayAction(_, order, id) =>
+					wc.currConn match
+						case p: PlayableConn if !p.hidden && id.exists(_ != p.id) =>
+							val remaining = p.linked.filter(o => o != order && state.hands(reacting).contains(o) && game.common.thoughts(o).possible.contains(p.id))
+							if remaining.nonEmpty then
+								Log.info(s"playable conn $order played ${state.logId(id.get)} instead of ${state.logId(p.id)}, shifting to ${remaining.head}")
+								UpdateResult.ReplaceHead(p.copy(order = remaining.head, linked = remaining))
+							else if state.playStacks(p.id.suitIndex) >= p.id.rank then
+								resolvePlayed(game, wc, order)
+							else
+								Log.info(s"playable conn $order played ${state.logId(id.get)} instead of ${state.logId(p.id)} with no remaining linked cards, removing")
+								UpdateResult.Remove
+						case _ =>
+							resolvePlayed(game, wc, order)
 
 				case d: DiscardAction if d.failed || wc.currConn.matchesP { case f: FinesseConn => f.inverted } =>
 					resolvePlayed(game, wc, d.order)
@@ -358,9 +388,11 @@ def resolveRetained(prev: HGroup, game: HGroup, action: Action, wc: WaitingConne
 		Log.info(s"$name didn't play into unplayable ${wc.currConn.kind}: ${unplayableWcs.map(w => s"${state.logId(w.inference)} ${w.connections.find(_.ids.exists(i => state.isUseful(i) && !prev.state.isPlayable(i))).map(_.ids.map(state.logId))}")}")
 		return UpdateResult.Keep
 
-	val hiddenWc = if wc.currConn.isBluff then None else game.waiting.find: wc =>
+	val hiddenWc = if wc.currConn.isBluff then None else game.waiting.find: w =>
 		// This is a hidden connection that is not currently revealed
-		wc.connections.nonEmpty && wc.connections.tail.exists(c => c.order == connOrder && c.hidden)
+		w.connections.nonEmpty &&
+		w.connections.tail.exists(c => c.order == connOrder && c.hidden) &&
+		(w.focus != wc.focus || w.inference == wc.inference || reacting == wc.receiver)
 
 	if hiddenWc.nonEmpty then
 		Log.info(s"hidden connection as part of ${state.logConns(hiddenWc.get.connections)}")
@@ -460,9 +492,9 @@ def resolveRetained(prev: HGroup, game: HGroup, action: Action, wc: WaitingConne
 		return UpdateResult.AmbiguousPassback
 
 	val allowableHesitation = if reacting != wc.receiver || wc.currConn.isBluff then None else
-		// Find all waiting connections using this order OR self-identities, and merge their possible identities
+		// Find all waiting connections using this order OR self-identities for other focus identities, and merge their possible identities
 		val linkedIds = (for
-			w     <- game.waiting if w != wc && w.focus == wc.focus
+			w     <- game.waiting if w != wc && w.focus == wc.focus && w.inference != wc.inference
 			conns <- w.connections if conns.order == connOrder || conns.reacting == w.receiver
 		yield
 			conns.ids
