@@ -413,7 +413,7 @@ case class HGroup(
 				val tpFocus = cluedGame.chop(receiver)
 
 				return tpFocus.fold(FocusResult(chop.get, chop = true)): focus =>
-					Log.highlight(Console.CYAN, s"trash push on ${state.logId(focus)} $focus")
+					// Log.highlight(Console.CYAN, s"trash push on ${state.logId(focus)} $focus")
 					FocusResult(focus, positional = Some(Positional.TrashPush))
 
 			if !stale1 then
