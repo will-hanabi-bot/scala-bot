@@ -99,7 +99,8 @@ case class Table(
 	phase: TablePhase,
 	settings: TableSettings,
 	playerNames: Vector[String],
-	spectators: List[Spectator]
+	spectators: List[Spectator],
+	variantName: String = ""
 )
 
 object Table:
@@ -112,7 +113,8 @@ object Table:
 			upickle.read[TablePhase](obj("phase")),
 			upickle.read[TableSettings](obj("settings")),
 			obj("playerNames").arr.toVector.map(_.str),
-			obj("spectators").arr.toList.map(upickle.read[Spectator](_))
+			obj("spectators").arr.toList.map(upickle.read[Spectator](_)),
+			obj.get("variantName").map(_.str).getOrElse("")
 		)
 
 case class TableSettings(
@@ -123,13 +125,17 @@ case class TableSettings(
 
 case class TableOptions(
 	variantId: Int = 0,
+	variantRecipe: String = "",
 	deckPlays: Boolean = false,
 	emptyClues: Boolean = false,
 	oneExtraCard: Boolean = false,
 	oneLessCard: Boolean = false,
 	speedrun: Boolean = false
 ) derives Reader:
-	def variantName = Variant.getVariant(variantId).name
+	def variant = Option.when(variantRecipe.nonEmpty)(variantRecipe)
+		.flatMap(Variant.getVariantByRecipeOpt)
+		.getOrElse(Variant.getVariant(variantId))
+	def variantName = variant.name
 
 enum TableJoinedMessage:
 	case Pregame
@@ -142,8 +148,21 @@ case class InitMessage(
 	mode: InitMode,
 	playerNames: Vector[String],
 	seed: String = "",
-	options: TableOptions
-) derives Reader
+	options: TableOptions,
+	variant: Option[Variant] = None
+)
+
+object InitMessage:
+	given Reader[InitMessage] = reader[ujson.Value].map: json =>
+		val obj = json.obj
+
+		InitMessage(
+			upickle.read[InitMode](obj("mode")),
+			obj("playerNames").arr.map(_.str).toVector,
+			obj.get("seed").map(_.str).getOrElse(""),
+			upickle.read[TableOptions](obj("options")),
+			obj.get("variant").map(Variant.fromRulesJSON)
+		)
 
 case class SelfData(username: String) derives Reader
 
@@ -497,8 +516,8 @@ case class BotClient(
 		gameRef.set(None)
 
 	def handleInit(tID: Int, data: InitMessage) =
-		val InitMessage(InitMode(ourPlayerIndex), playerNames, seed, options) = data
-		val variant = Variant.getVariant(options.variantId)
+		val InitMessage(InitMode(ourPlayerIndex), playerNames, seed, options, initVariant) = data
+		val variant = initVariant.getOrElse(options.variant)
 		val state = State(playerNames, ourPlayerIndex, variant, options)
 
 		sessionRef.update(_.copy(tableID = Some(tID))) *>
@@ -726,14 +745,15 @@ case class BotClient(
 			Option.when(options.oneLessCard)("oneLessCard"),
 		).flatten
 
+		val variantName = if table.variantName.nonEmpty then table.variantName else options.variantName
 		val unsupportedVarPattern = """Blind|Mute|Ambiguous|Dual-Color|Synesthesia|Mix|Funnels|Chimneys|Matryoshka|Alternating|Odds|Cow|Duck|Reversed|Throw|Up or Down|Sudoku""".r.unanchored
-		val unsupportedVariants = unsupportedVarPattern.matches(options.variantName)
+		val unsupportedVariants = unsupportedVarPattern.matches(variantName)
 
 		IO.whenA(unsupportedOptions.nonEmpty):
 			sendChat(s"This bot doesn't support the table ${if unsupportedOptions.length == 1 then "option" else "options"} ${unsupportedOptions.mkString(", ")} and may crash or behave nonsensically.")
 		*>
 		IO.whenA(unsupportedVariants):
-			sendChat(s"This bot doesn't support the variant ${options.variantName} and may crash or behave nonsensically.")
+			sendChat(s"This bot doesn't support the variant $variantName and may crash or behave nonsensically.")
 
 	def sendPM(recipient: String, msg: String) =
 		sendCmd("chatPm", ujson.Obj("text" -> msg, "recipient" -> recipient))

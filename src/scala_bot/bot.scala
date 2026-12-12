@@ -117,7 +117,7 @@ object main extends IOApp:
 				configRef <- Ref.of[IO, ConfigState](ConfigState(leaveReplayIfOnlyBots = leaveReplayIfOnlyBots))
 				client   = BotClient(wsQueue, gameRef, sessionRef, configRef)(using runtime)
 				console  <- spawnConsole(consoleQ, client, username)
-				_        <- IO { Variant.init() }
+				_        <- IO { Variant.init() }.handleErrorWith(err => IO.println(s"Warning: failed to initialize variant catalog: $err"))
 				_        <- (console.join, receive(client), senderLoop(wsQueue), heartbeat).parTupled
 			yield ()
 

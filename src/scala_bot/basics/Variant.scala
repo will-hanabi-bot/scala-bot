@@ -2,7 +2,7 @@ package scala_bot.basics
 
 import scala_bot.utils._
 
-val VARIANTS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/packages/game/src/json/variants.json"
+val VARIANTS_URL = "https://hanab.live/api/v1/variants"
 val COLOURS_URL = "https://raw.githubusercontent.com/Hanabi-Live/hanabi-live/main/packages/game/src/json/suits.json"
 
 val WHITISH = "White|Gray|Light|Null".r.unanchored
@@ -137,7 +137,9 @@ case class Suit(
 object Variant:
 	private var variantsByName: Map[String, Variant] = Map()
 	private var variantsById: Map[Int, Variant] = Map()
+	private var variantsByRecipe: Map[String, Variant] = Map()
 	private var colours: Seq[Suit] = Seq()
+	private var coloursById: Map[String, Suit] = Map()
 
 	def stripName(name: String) =
 		if name.startsWith("Dark") then
@@ -147,21 +149,99 @@ object Variant:
 		else
 			name
 
+	private def suitsFromJSON(suitJson: ujson.Value): Seq[(String, Suit)] =
+		val obj = suitJson.obj
+		val name = obj("name").str
+		val id = obj.get("id").map(_.str).getOrElse(name.toLowerCase)
+		val lightAbbr = obj.get("abbreviation").flatMap(_.strOpt.map(_.charAt(0).toLower))
+		val light = (id, Suit(name, lightAbbr, SuitType(name)))
+
+		val dark = obj.get("dark").map: darkVal =>
+			val darkObj = darkVal.obj
+			val darkName = darkObj.get("name").map(_.str).getOrElse(s"Dark $name")
+			val darkAbbr = darkObj.get("abbreviation").flatMap(_.strOpt.map(_.charAt(0).toLower))
+				.orElse(lightAbbr)
+				.orElse(Some(name.charAt(0).toLower))
+			(s"$id.dark", Suit(darkName, darkAbbr, SuitType(darkName)))
+
+		light +: dark.toSeq
+
 	def init(): Unit =
-		val variantsJSON = ujson.read(requests.get(VARIANTS_URL).text()).arr
 		val coloursJSON = ujson.read(requests.get(COLOURS_URL).text()).arr
+		val suitPairs = coloursJSON.flatMap(suitsFromJSON).toSeq
+		colours = suitPairs.map(_._2)
+		coloursById = suitPairs.toMap
 
-		colours = coloursJSON.map(suitJson =>
-			Suit(
-				suitJson("name").str,
-				suitJson.obj.get("abbreviation").flatMap(_.strOpt.map(_.charAt(0).toLower)),
-				SuitType(suitJson("name").str)
-			)
-		).toSeq
+		val variantsJSON = ujson.read(requests.get(VARIANTS_URL).text()).arr
+		val variantsWithRecipes = variantsJSON.zipWithIndex.map: (j, i) =>
+			val recipe = j.obj.get("recipe").map(_.str)
+			val variant =
+				if j.obj.contains("suits") then
+					Variant.fromJSON(j)
+				else
+					Variant.fromRecipe(i, j("name").str, recipe.get)
+			(variant, recipe)
 
-		val variants = variantsJSON.map(Variant.fromJSON)
+		val variants = variantsWithRecipes.map(_._1)
 		variantsByName = variants.map(v => v.name -> v).toMap
 		variantsById = variants.map(v => v.id -> v).toMap
+		variantsByRecipe = variantsWithRecipes.collect { case (v, Some(recipe)) => recipe -> v }.toMap
+
+	def fromRecipe(id: Int, name: String, recipe: String): Variant =
+		val parts = recipe.split("_")
+		val suitNames = parts.head.split("-").toVector.map: tok =>
+			val segs = tok.split("\\.")
+			val isDark = segs.drop(1).contains("dark")
+			val isRev = segs.drop(1).contains("rev")
+			val baseId = if isDark then s"${segs.head}.dark" else segs.head
+			val baseName = coloursById.get(baseId).map(_.name)
+				.getOrElse(throw new IllegalArgumentException(s"Unknown suit id '$baseId' in recipe '$recipe'!"))
+			if isRev then s"$baseName Reversed" else baseName
+
+		case class ModAcc(
+			criticalRank: Option[Int] = None,
+			clueStarved: Boolean = false,
+			specialRank: Option[Int] = None,
+			rainbowS: Boolean = false,
+			whiteS: Boolean = false,
+			pinkS: Boolean = false,
+			brownS: Boolean = false,
+			deceptiveS: Boolean = false,
+			scarce1s: Boolean = false
+		)
+
+		val mods = parts.tail.foldLeft(ModAcc()): (acc, mod) =>
+			mod match
+				case "starved" => acc.copy(clueStarved = true)
+				case "1scarce" => acc.copy(scarce1s = true)
+				case m if m.length >= 2 && m.head.isDigit =>
+					val rank = m.head - '0'
+					m.tail match
+						case "crit" => acc.copy(criticalRank = acc.criticalRank.orElse(Some(rank)))
+						case "ra"   => acc.copy(specialRank = Some(rank), rainbowS = true)
+						case "wh"   => acc.copy(specialRank = Some(rank), whiteS = true)
+						case "pi"   => acc.copy(specialRank = Some(rank), pinkS = true)
+						case "br"   => acc.copy(specialRank = Some(rank), brownS = true)
+						case "om"   => acc.copy(specialRank = Some(rank), rainbowS = true, pinkS = true)
+						case "nu"   => acc.copy(specialRank = Some(rank), whiteS = true, brownS = true)
+						case "brra" => acc.copy(specialRank = Some(rank), rainbowS = true, brownS = true)
+						case "whpi" => acc.copy(specialRank = Some(rank), whiteS = true, pinkS = true)
+						case "de"   => acc.copy(specialRank = Some(rank), deceptiveS = true)
+						case _      => acc
+				case _ => acc
+
+		Variant(
+			id, name, suitNames,
+			criticalRank = mods.criticalRank,
+			clueStarved = mods.clueStarved,
+			specialRank = mods.specialRank,
+			rainbowS = mods.rainbowS,
+			whiteS = mods.whiteS,
+			pinkS = mods.pinkS,
+			brownS = mods.brownS,
+			deceptiveS = mods.deceptiveS,
+			scarce1s = mods.scarce1s
+		)
 
 	def apply(
 		id: Int,
@@ -176,7 +256,8 @@ object Variant:
 		pinkS: Boolean = false,
 		brownS: Boolean = false,
 		deceptiveS: Boolean = false,
-		scarce1s: Boolean = false
+		scarce1s: Boolean = false,
+		suitDefs: Seq[Suit] = Variant.colours
 	): Variant =
 		val (suits, shortForms, colourableSuits) = shorts match
 			case Some(shortForms) =>
@@ -186,7 +267,7 @@ object Variant:
 			case None =>
 				suitNames.foldLeft((Vector.empty[Suit], Vector.empty[Char], Vector.empty[Suit])):
 					case ((suits, shortForms, colourableSuits), name) =>
-						val colour = Variant.colours.find(_.name == name)
+						val colour = suitDefs.find(_.name == name).orElse(Variant.colours.find(_.name == name))
 
 						val short: Char = name match
 							case "Black" => 'k'
@@ -197,7 +278,8 @@ object Variant:
 								if !shortForms.contains(abbreviation) then
 									abbreviation
 								else
-									name.toLowerCase.find(c => !shortForms.contains(c))
+									name.toLowerCase.find(c => c.isLetter && !shortForms.contains(c))
+										.orElse(('a' to 'z').find(!shortForms.contains(_)))
 										.getOrElse:
 											throw new IllegalArgumentException(s"No unused character found for suit '$name' in $suitNames!")
 
@@ -221,25 +303,45 @@ object Variant:
 			criticalRank,
 			clueStarved, specialRank, rainbowS, whiteS, pinkS, brownS, deceptiveS, scarce1s)
 
-	def fromJSON(json: ujson.Value) =
+	def fromJSON(json: ujson.Value, suitDefs: Seq[Suit] = Variant.colours): Variant =
 		val obj = json.obj
+		val criticalRank = obj.get("criticalRanks").flatMap(_.arr.headOption.map(_.num.toInt))
+			.orElse(obj.get("criticalRank").map(_.num.toInt))
+		val specialRankObj = obj.get("specialRanks").flatMap(_.arr.headOption.map(_.obj))
+		val specialRank = specialRankObj.map(_("rank").num.toInt)
+			.orElse(obj.get("specialRank").map(_.num.toInt))
 		Variant(
 			json("id").num.toInt,
 			json("name").str,
 			json("suits").arr.map(_.str).toVector,
-			criticalRank = obj.get("criticalRank").map(_.num.toInt),
+			criticalRank = criticalRank,
 			clueStarved = obj.get("clueStarved").map(_.bool).getOrElse(false),
-			specialRank = obj.get("specialRank").map(_.num.toInt),
-			rainbowS = obj.get("specialRankAllClueColors").map(_.bool).getOrElse(false),
-			whiteS = obj.get("specialRankNoClueColors").map(_.bool).getOrElse(false),
-			pinkS = obj.get("specialRankAllClueRanks").map(_.bool).getOrElse(false),
-			brownS = obj.get("specialRankNoClueRanks").map(_.bool).getOrElse(false),
-			deceptiveS = obj.get("specialRankDeceptive").map(_.bool).getOrElse(false),
-			scarce1s = obj.get("scarceOnes").map(_.bool).getOrElse(false)
+			specialRank = specialRank,
+			rainbowS = specialRankObj.flatMap(_.get("allClueColors")).map(_.bool)
+				.orElse(obj.get("specialRankAllClueColors").map(_.bool)).getOrElse(false),
+			whiteS = specialRankObj.flatMap(_.get("noClueColors")).map(_.bool)
+				.orElse(obj.get("specialRankNoClueColors").map(_.bool)).getOrElse(false),
+			pinkS = specialRankObj.flatMap(_.get("allClueRanks")).map(_.bool)
+				.orElse(obj.get("specialRankAllClueRanks").map(_.bool)).getOrElse(false),
+			brownS = specialRankObj.flatMap(_.get("noClueRanks")).map(_.bool)
+				.orElse(obj.get("specialRankNoClueRanks").map(_.bool)).getOrElse(false),
+			deceptiveS = specialRankObj.flatMap(_.get("deceptive")).map(_.bool)
+				.orElse(obj.get("specialRankDeceptive").map(_.bool)).getOrElse(false),
+			scarce1s = obj.get("scarceOnes").map(_.bool).getOrElse(false),
+			suitDefs = suitDefs
 		)
+
+	def fromRulesJSON(json: ujson.Value): Variant =
+		val obj = json.obj
+		val suitDefs = obj.get("suits").map(_.arr.flatMap(suitsFromJSON).map(_._2).toSeq).getOrElse(Variant.colours)
+		fromJSON(obj("variant"), suitDefs)
 
 	def getVariant(name: String) =
 		variantsByName.get(name).getOrElse(throw new IllegalArgumentException(s"Variant '$name' not found! Were variants initialized?"))
 
 	def getVariant(id: Int) =
 		variantsById.get(id).getOrElse(throw new IllegalArgumentException(s"Variant id $id not found! Were variants initialized?"))
+
+	def getVariantByRecipeOpt(recipe: String) =
+		variantsByRecipe.get(recipe).orElse:
+			Option.when(coloursById.nonEmpty)(fromRecipe(0, recipe, recipe))
