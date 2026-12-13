@@ -11,7 +11,7 @@ def trashClueUsefulIds(prev: HGroup, game: HGroup, action: ClueAction, focus: In
 
 	val promisedIds = thought.possible.filter: id =>
 		state.variant.idTouched(id, clue) &&
-		(clue.kind != ClueKind.Rank || state.variant.deceptiveS || id.rank == clue.value)
+		(clue.kind != ClueKind.Rank || state.variant.rankMods.exists(_.contains(VarMod.Deceptive)) || id.rank == clue.value)
 
 	promisedIds.filter: id =>
 		!(

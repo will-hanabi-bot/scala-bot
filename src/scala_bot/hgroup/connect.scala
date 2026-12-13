@@ -241,7 +241,7 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 		potentialFinesse.forall: f =>
 			if level < Level.Bluffs then
 				!game.common.thoughts(f).possible.intersect(state.playableSet).exists: i =>
-					state.variant.suits(i.suitIndex).suitType.pinkish
+					state.variant.suits(i.suitIndex).pinkish
 			else
 				game.common.thoughts(f).possible.intersect(state.playableSet).isEmpty
 

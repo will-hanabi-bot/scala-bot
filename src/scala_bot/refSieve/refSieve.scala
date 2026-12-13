@@ -252,7 +252,7 @@ object RefSieve:
 			val ClueAction(giver, receiver, orders, clue) = action
 			val newlyTouched = orders.filter(!_prev.state.deck(_).clued)
 
-			if _game.state.options.emptyClues && orders.length == 0 then
+			if _game.state.variant.emptyClues && orders.length == 0 then
 				Log.highlight(Console.YELLOW, "empty clue!")
 				return _game.withMove(ClueInterp.Useless)
 
@@ -339,7 +339,7 @@ object RefSieve:
 				).elim()
 
 			val orangeFix = clue.kind == ClueKind.Colour &&
-				state.variant.colourableSuits(clue.value).suitType.inverted &&
+				state.variant.colourableSuits(clue.value).inverted &&
 				orders.exists(o => prevPlayables.contains(o) && !prev.players(receiver).thinksInverted(prev.state, o))
 
 			if orangeFix then

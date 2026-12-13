@@ -1,6 +1,5 @@
 package scala_bot.test
 
-import scala_bot.TableOptions
 import scala_bot.basics._
 import scala_bot.utils.{pipe, tap, visibleFind}
 
@@ -11,26 +10,25 @@ enum Player:
 	case Alice, Bob, Cathy, Donald, Emily
 
 enum TestVariant:
-	case NoVariant, NoVar6, Rainbow5, Rainbow6, Black5, White5, Pink5, Brown5, Prism5, Muddy5, Cocoa5, Omni5, Null5, Orange5, DBrown5, DOrange5, PinkLPink6
+	case NoVariant, NoVar6, Rainbow5, Rainbow6, Black5, White5, Pink5, Brown5, Prism5, Muddy5, Cocoa5, Omni5, Null5, Orange5, DBrown5, DOrange5
 
 val VARIANTS = Map(
-	TestVariant.NoVariant	-> Variant(0, "No Variant",           Vector("Red", "Yellow", "Green", "Blue", "Purple"),  shorts = Some(Vector('r', 'y', 'g', 'b', 'p'))),
-	TestVariant.NoVar6		-> Variant(1, "6 Suits",              Vector("Red", "Yellow", "Green", "Blue", "Purple", "Teal"), shorts = Some(Vector('r', 'y', 'g', 'b', 'p', 't'))),
-	TestVariant.Rainbow5	-> Variant(16, "Rainbow (5 Suits)",   Vector("Red", "Yellow", "Green", "Blue", "Rainbow"), shorts = Some(Vector('r', 'y', 'g', 'b', 'm'))),
-	TestVariant.Rainbow6	-> Variant(3, "Rainbow (6 Suits)",    Vector("Red", "Yellow", "Green", "Blue", "Purple", "Rainbow"), shorts = Some(Vector('r', 'y', 'g', 'b', 'p', 'm'))),
-	TestVariant.Black5		-> Variant(21, "Black (5 Suits)",     Vector("Red", "Yellow", "Green", "Blue", "Black"),   shorts = Some(Vector('r', 'y', 'g', 'b', 'k'))),
-	TestVariant.White5		-> Variant(22, "White (5 Suits)",     Vector("Red", "Yellow", "Green", "Blue", "White"),   shorts = Some(Vector('r', 'y', 'g', 'b', 'w'))),
-	TestVariant.Pink5		-> Variant(107, "Pink (5 Suits)",     Vector("Red", "Yellow", "Green", "Blue", "Pink"),    shorts = Some(Vector('r', 'y', 'g', 'b', 'i'))),
-	TestVariant.Brown5		-> Variant(70, "Brown (5 Suits)",     Vector("Red", "Yellow", "Green", "Blue", "Brown"),   shorts = Some(Vector('r', 'y', 'g', 'b', 'n'))),
-	TestVariant.Prism5		-> Variant(1465, "Prism (5 Suits)",   Vector("Red", "Yellow", "Green", "Blue", "Prism"),   shorts = Some(Vector('r', 'y', 'g', 'b', 'i'))),
-	TestVariant.Muddy5		-> Variant(161, "Muddy Rainbow (5 Suits)", Vector("Red", "Yellow", "Green", "Blue", "Muddy Rainbow"), shorts = Some(Vector('r', 'y', 'g', 'b', 'm'))),
-	TestVariant.Cocoa5		-> Variant(291, "Cocoa Rainbow (5 Suits)", Vector("Red", "Yellow", "Green", "Blue", "Cocoa Rainbow"), shorts = Some(Vector('r', 'y', 'g', 'b', 'm'))),
-	TestVariant.Omni5		-> Variant(177, "Omni (5 Suits)",     Vector("Red", "Yellow", "Green", "Blue", "Omni"),    shorts = Some(Vector('r', 'y', 'g', 'b', 'o'))),
-	TestVariant.Null5		-> Variant(181, "Null (5 Suits)",     Vector("Red", "Yellow", "Green", "Blue", "Null"),    shorts = Some(Vector('r', 'y', 'g', 'b', 'u'))),
-	TestVariant.Orange5		-> Variant(2131, "Orange (5 Suits)",  Vector("Red", "Yellow", "Green", "Blue", "Orange"),    shorts = Some(Vector('r', 'y', 'g', 'b', 'o'))),
-	TestVariant.DBrown5		-> Variant(90, "Dark Brown (5 Suits)",     Vector("Red", "Yellow", "Green", "Blue", "Dark Brown"),   shorts = Some(Vector('r', 'y', 'g', 'b', 'n'))),
-	TestVariant.DOrange5	-> Variant(2135, "Dark Orange (5 Suits)",  Vector("Red", "Yellow", "Green", "Blue", "Dark Orange"),    shorts = Some(Vector('r', 'y', 'g', 'b', 'o'))),
-	TestVariant.PinkLPink6	-> Variant(1296, "Pink & Light Pink (6 Suits)", Vector("Red", "Yellow", "Green", "Blue", "Pink", "Light Pink"), shorts = Some(Vector('r', 'y', 'g', 'b', 'i', 'l')))
+	TestVariant.NoVariant	-> Variant.create("No Variant",            Vector("Red", "Yellow", "Green", "Blue", "Purple"),      Vector('r', 'y', 'g', 'b', 'p')),
+	TestVariant.NoVar6		-> Variant.create("6 Suits",               Vector("Red", "Yellow", "Green", "Blue", "Purple", "Teal"), Vector('r', 'y', 'g', 'b', 'p', 't')),
+	TestVariant.Rainbow5	-> Variant.create("Rainbow (5 Suits)",     Vector("Red", "Yellow", "Green", "Blue", "Rainbow"),     Vector('r', 'y', 'g', 'b', 'm')),
+	TestVariant.Rainbow6	-> Variant.create("Rainbow (6 Suits)",     Vector("Red", "Yellow", "Green", "Blue", "Purple", "Rainbow"), Vector('r', 'y', 'g', 'b', 'p', 'm')),
+	TestVariant.Black5		-> Variant.create("Black (5 Suits)",       Vector("Red", "Yellow", "Green", "Blue", "Black"),       Vector('r', 'y', 'g', 'b', 'k')),
+	TestVariant.White5		-> Variant.create("White (5 Suits)",       Vector("Red", "Yellow", "Green", "Blue", "White"),       Vector('r', 'y', 'g', 'b', 'w')),
+	TestVariant.Pink5		-> Variant.create("Pink (5 Suits)",        Vector("Red", "Yellow", "Green", "Blue", "Pink"),        Vector('r', 'y', 'g', 'b', 'i')),
+	TestVariant.Brown5		-> Variant.create("Brown (5 Suits)",       Vector("Red", "Yellow", "Green", "Blue", "Brown"),       Vector('r', 'y', 'g', 'b', 'n')),
+	TestVariant.Prism5		-> Variant.create("Prism (5 Suits)",       Vector("Red", "Yellow", "Green", "Blue", "Prism"),       Vector('r', 'y', 'g', 'b', 'i')),
+	TestVariant.Muddy5		-> Variant.create("Muddy Rainbow (5 Suits)", Vector("Red", "Yellow", "Green", "Blue", "Muddy Rainbow"), Vector('r', 'y', 'g', 'b', 'm')),
+	TestVariant.Cocoa5		-> Variant.create("Cocoa Rainbow (5 Suits)", Vector("Red", "Yellow", "Green", "Blue", "Cocoa Rainbow"), Vector('r', 'y', 'g', 'b', 'm')),
+	TestVariant.Omni5		-> Variant.create("Omni (5 Suits)",        Vector("Red", "Yellow", "Green", "Blue", "Omni"),        Vector('r', 'y', 'g', 'b', 'o')),
+	TestVariant.Null5		-> Variant.create("Null (5 Suits)",        Vector("Red", "Yellow", "Green", "Blue", "Null"),        Vector('r', 'y', 'g', 'b', 'u')),
+	TestVariant.Orange5		-> Variant.create("Orange (5 Suits)",      Vector("Red", "Yellow", "Green", "Blue", "Orange"),      Vector('r', 'y', 'g', 'b', 'o')),
+	TestVariant.DBrown5		-> Variant.create("Dark Brown (5 Suits)",  Vector("Red", "Yellow", "Green", "Blue", "Dark Brown"),  Vector('r', 'y', 'g', 'b', 'n')),
+	TestVariant.DOrange5	-> Variant.create("Dark Orange (5 Suits)", Vector("Red", "Yellow", "Green", "Blue", "Dark Orange"), Vector('r', 'y', 'g', 'b', 'o'))
 )
 
 val NAMES = Vector("Alice", "Bob", "Cathy", "Donald", "Emily")
@@ -50,7 +48,7 @@ def setup[G <: Game](
 	val _variant = variant match
 		case v: Variant => v
 		case t: TestVariant => VARIANTS(t)
-	val _state = State(playerNames, 0, _variant, TableOptions(_variant.id))
+	val _state = State(playerNames, 0, _variant)
 
 	ops.copyWith(constructor(0, _state, false), GameUpdates(catchup = Some(true)))
 		.pipe: g =>

@@ -122,14 +122,9 @@ case class TableSettings(
 ) derives Reader
 
 case class TableOptions(
-	variantId: Int = 0,
-	deckPlays: Boolean = false,
-	emptyClues: Boolean = false,
-	oneExtraCard: Boolean = false,
-	oneLessCard: Boolean = false,
-	speedrun: Boolean = false
+	variantRecipe: String = "r-y-g-b-p"
 ) derives Reader:
-	def variantName = Variant.getVariant(variantId).name
+	def variant = Variant.getVariantByRecipe(variantRecipe)
 
 enum TableJoinedMessage:
 	case Pregame
@@ -498,8 +493,8 @@ case class BotClient(
 
 	def handleInit(tID: Int, data: InitMessage) =
 		val InitMessage(InitMode(ourPlayerIndex), playerNames, seed, options) = data
-		val variant = Variant.getVariant(options.variantId)
-		val state = State(playerNames, ourPlayerIndex, variant, options)
+		val variant = options.variant
+		val state = State(playerNames, ourPlayerIndex, variant)
 
 		sessionRef.update(_.copy(tableID = Some(tID))) *>
 		configRef.get.flatMap: config =>
@@ -528,21 +523,25 @@ case class BotClient(
 	def handlePM(who: String, msg: String) =
 		if msg.startsWith("/join") then
 			sessionRef.get.flatMap: session =>
-				val table = session.tables.values.filter: t =>
-					(t.playerNames.contains(who) && !t.phase.isSharedReplay) ||
-					t.spectators.exists(_.username == who)
-				.maxByOption(_.id)
+				session.tableID match
+					case None =>
+						val table = session.tables.values.filter: t =>
+							(t.playerNames.contains(who) && !t.phase.isSharedReplay) ||
+							t.spectators.exists(_.username == who)
+						.maxByOption(_.id)
 
-				table match
-					case Some(t) if t.passwordProtected =>
-						msg.split(" ").lift(1) match
-							case Some(password) =>
-								sessionRef.update(_.copy(lastRequester = Some(who))) *>
-								sendCmd("tableJoin", ujson.Obj("tableId" -> t.id, "password" -> password))
-							case None =>
-								sendPM(who, "Room is password protected, please provide a password.")
-					case Some(t) => sendCmd("tableJoin", ujson.Obj("tableId" -> t.id))
-					case None => sendPM(who, "Could not join, as you are not in a room.")
+						table match
+							case Some(t) if t.passwordProtected =>
+								msg.split(" ").lift(1) match
+									case Some(password) =>
+										sessionRef.update(_.copy(lastRequester = Some(who))) *>
+										sendCmd("tableJoin", ujson.Obj("tableId" -> t.id, "password" -> password))
+									case None =>
+										sendPM(who, "Room is password protected, please provide a password.")
+							case Some(t) => sendCmd("tableJoin", ujson.Obj("tableId" -> t.id))
+							case None => sendPM(who, "Could not join, as you are not in a room.")
+					case Some(_) =>
+						sendPM(who, "Could not join, as this bot is already in another room.")
 
 		else if msg.startsWith("/rejoin") then
 			gameRef.get.flatMap:
@@ -719,21 +718,21 @@ case class BotClient(
 		sendPM(who, "Commands: /analyze, /bugreport, /doc, /fastmode, /help, /join, /leave, /settings, /start, /stay, /terminate, /version. See https://github.com/will-hanabi-bot/scala-bot#supported-commands for more info.")
 
 	def checkSupportedSettings(table: Table): IO[Unit] =
-		val options = table.settings.options
+		val variant = table.settings.options.variant
 		val unsupportedOptions = List(
-			Option.when(options.emptyClues)("emptyClues"),
-			Option.when(options.oneExtraCard)("oneExtraCard"),
-			Option.when(options.oneLessCard)("oneLessCard"),
+			Option.when(variant.emptyClues)("emptyClues"),
+			Option.when(variant.oneExtraCard)("oneExtraCard"),
+			Option.when(variant.oneLessCard)("oneLessCard"),
 		).flatten
 
 		val unsupportedVarPattern = """Blind|Mute|Ambiguous|Dual-Color|Synesthesia|Mix|Funnels|Chimneys|Matryoshka|Alternating|Odds|Cow|Duck|Reversed|Throw|Up or Down|Sudoku""".r.unanchored
-		val unsupportedVariants = unsupportedVarPattern.matches(options.variantName)
+		val unsupportedVariants = unsupportedVarPattern.matches(variant.name)
 
 		IO.whenA(unsupportedOptions.nonEmpty):
 			sendChat(s"This bot doesn't support the table ${if unsupportedOptions.length == 1 then "option" else "options"} ${unsupportedOptions.mkString(", ")} and may crash or behave nonsensically.")
 		*>
 		IO.whenA(unsupportedVariants):
-			sendChat(s"This bot doesn't support the variant ${options.variantName} and may crash or behave nonsensically.")
+			sendChat(s"This bot doesn't support the variant ${variant.name} and may crash or behave nonsensically.")
 
 	def sendPM(recipient: String, msg: String) =
 		sendCmd("chatPm", ujson.Obj("text" -> msg, "recipient" -> recipient))

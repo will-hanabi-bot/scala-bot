@@ -241,8 +241,8 @@ case class HGroup(
 			state.variant.inverted &&
 			state.variant.rainbowish &&
 			clue.kind == ClueKind.Colour &&
-			state.variant.colourableSuits(clue.value).suitType.inverted &&
-			(state.variant.suits(id.suitIndex).suitType.rainbowish || (state.variant.rainbowS && state.variant.specialRank.contains(id.rank)))
+			state.variant.colourableSuits(clue.value).inverted &&
+			(state.variant.suits(id.suitIndex).rainbowish || state.variant.rankMods(id.rank).contains(VarMod.Rainbowish))
 
 		state.isBasicTrash(id) ||
 		(state.variant.pinkish && !positional.contains(Positional.Pink) && !positional.contains(Positional.TrashPush) && clue.kind == ClueKind.Rank && clue.value != id.rank) ||
@@ -475,21 +475,23 @@ case class HGroup(
 
 			// All possible ids are rainbowish
 			this.common.thoughts(o).possible.forall: i =>
-				(variant.rainbowS && variant.specialRank.contains(i.rank)) ||
-				variant.suits(i.suitIndex).suitType.rainbowish
+				variant.rankMods(i.rank).contains(VarMod.Rainbowish) ||
+				variant.suits(i.suitIndex).rainbowish
 			&& {
 				// Rank-clued cards can't be muddy unless it's an omni card or rainbow-X
 				!state.deck(o).clues.exists(_.kind == ClueKind.Rank) ||
 				this.common.thoughts(o).possible.forall: i =>
-					val suitType = variant.suits(i.suitIndex).suitType
+					val suit = variant.suits(i.suitIndex)
 
-					(suitType.pinkish && suitType.rainbowish) ||
-					(variant.specialRank.contains(i.rank) && variant.rainbowS)
+					(suit.pinkish && suit.rainbowish) ||
+					variant.rankMods(i.rank).contains(VarMod.Rainbowish)
 			}
 		.sortBy(o => -o)
 
 		val mudClue = clue.kind == ClueKind.Colour &&
-			(state.variant.muddy || state.variant.suits.exists(s => s.suitType.pinkish && s.suitType.rainbowish) || state.variant.rainbowS) &&
+			(state.variant.muddy ||
+				state.variant.suits.exists(s => s.pinkish && s.rainbowish) ||
+				state.variant.rankMods.exists(_.contains(VarMod.Rainbowish))) &&
 			reclue &&
 			// Mud clues should only work if the leftmost (non-kt) card is muddy.
 			muddyCards.contains(orders.maxIf(o => !prev.common.orderKt(prev, o), -1))
@@ -872,7 +874,7 @@ object HGroup:
 					prev.state.canClue
 
 				// Whether cluing 1 to the discarder was blocked by this card
-				val blocked = id.exists(i => i.rank == 1 || state.variant.suits(i.suitIndex).suitType.pinkish)
+				val blocked = id.exists(i => i.rank == 1 || state.variant.suits(i.suitIndex).pinkish)
 
 				g.when(_ => writeStaleness): g =>
 					g.state.hands.zipWithIndex.foldLeft(g) { case (acc, (hand, index)) =>
@@ -888,7 +890,7 @@ object HGroup:
 
 		def interpretPlay(prev: HGroup, game: HGroup, action: PlayAction): HGroup =
 			val PlayAction(playerIndex, order, id) = action
-			val isInverted = id.exists(i => game.state.variant.suits(i.suitIndex).suitType.inverted)
+			val isInverted = id.exists(i => game.state.variant.suits(i.suitIndex).inverted)
 
 			val updatedGame = game.refreshUncertain
 

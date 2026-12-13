@@ -57,6 +57,9 @@ def connect(ctx: ClueContext, targetOrder: Int, id: Identity, unknown: Boolean, 
 	val state = game.state
 	val Identity(suitIndex, rank) = id
 
+	if state.playStacks(suitIndex) + 1 > rank then
+		return None
+
 	// Log.highlight(Console.MAGENTA, s"attempting to ${if (findOwn) "find own finesses" else "connect"} ${state.logId(id)} $targetOrder")
 
 	@tailrec

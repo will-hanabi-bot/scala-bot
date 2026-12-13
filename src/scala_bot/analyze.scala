@@ -27,9 +27,8 @@ def fetchAnalyzeGame(args: Seq[String])(using runtime: IORuntime) =
 		case None     => GameData.fetchFile(file.get)
 
 	Variant.init()
-	val variant = Variant.getVariant(options.variantName)
 
-	val state = State(players, 0, variant, options)
+	val state = State(players, 0, options.variant)
 	convention match
 		case Convention.Reactor =>
 			val game = Reactor(0, state, false).copy(catchup = true)

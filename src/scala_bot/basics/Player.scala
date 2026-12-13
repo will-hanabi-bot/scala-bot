@@ -357,7 +357,7 @@ case class Player(
 		card.clues.exists(state.variant.idTouched(id, _)) &&	// at least one clue matches
 		(
 			// Not trying to prompt a pink id, or forcing pink prompt
-			if !state.variant.suits(id.suitIndex).suitType.pinkish || forcePink then
+			if !state.variant.suits(id.suitIndex).pinkish || forcePink then
 				true
 			else
 				val clues = card.clues
@@ -367,7 +367,7 @@ case class Player(
 					clues.head.value != id.rank
 
 				val goodTouchPink = this.thoughts(order).possible.difference(state.trashSet).find: i =>
-					!state.variant.suits(i.suitIndex).suitType.pinkish
+					!state.variant.suits(i.suitIndex).pinkish
 
 				!misranked || goodTouchPink.isEmpty
 		)
@@ -399,8 +399,8 @@ case class Player(
 					Left(acc)
 				else if clue.kind == ClueKind.Rank && acc.rankInfo < 2 && !acc.ranksClued.contains(clue.value) then
 					val omniXorPink =
-						state.variant.suits.exists(s => s.suitType.pinkish && s.suitType.rainbowish) ^
-						state.variant.suits.exists(s => s.suitType.pinkish && !s.suitType.rainbowish)
+						state.variant.suits.exists(s => s.pinkish && s.rainbowish) ^
+						state.variant.suits.exists(s => s.pinkish && !s.rainbowish)
 
 					Right(acc.copy(
 						ranksClued = acc.ranksClued.incl(clue.value),
@@ -409,13 +409,13 @@ case class Player(
 					))
 				else if clue.kind == ClueKind.Colour && acc.colourInfo < 2 && !acc.coloursClued.contains(clue.value) then
 					val omniWithoutRainbow =
-						state.variant.suits.exists(s => s.suitType.pinkish && s.suitType.rainbowish) &&
-						!state.variant.suits.exists(s => !s.suitType.pinkish && s.suitType.rainbowish)
+						state.variant.suits.exists(s => s.pinkish && s.rainbowish) &&
+						!state.variant.suits.exists(s => !s.pinkish && s.rainbowish)
 
 					Right(acc.copy(
 						coloursClued = acc.coloursClued.incl(clue.value),
 						colourInfo = acc.colourInfo + 1,
-						rankInfo = if omniWithoutRainbow || state.variant.colourableSuits(clue.value).suitType.pinkish then 2 else acc.rankInfo
+						rankInfo = if omniWithoutRainbow || state.variant.colourableSuits(clue.value).pinkish then 2 else acc.rankInfo
 					))
 				else
 					Right(acc)

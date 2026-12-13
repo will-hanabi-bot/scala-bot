@@ -359,11 +359,17 @@ class LayeredFinesses extends munit.FunSuite:
 			Vector("b4", "b3", "b2", "g2", "y5")
 		),
 			starting = Bob,
-			variant = Variant(1562, "White-Ones & Dark Prism (5 Suits)",
-				Vector("Red", "Yellow", "Green", "Blue", "Dark Prism"),
-				shorts = Some(Vector('r', 'y', 'g', 'b', 'i')),
-				specialRank = Some(1),
-				whiteS = true
+			variant = Variant("White-Ones & Dark Prism (5 Suits)",
+				"r-y-g-b-i.dark_1wh",
+				Vector(
+					Suit("Red", 'r', Nil),
+					Suit("Yellow", 'y', Nil),
+					Suit("Green", 'g', Nil),
+					Suit("Blue", 'b', Nil),
+					Suit("Dark Prism", 'i', Nil)
+				),
+				rankMods = Vector.fill(6)(Nil)
+					.updated(1, List(VarMod.Whitish))
 			)
 		)
 		.pipe(takeTurn("Bob clues green to Alice (slot 4)"))	// g1 self-finesse
@@ -380,11 +386,17 @@ class LayeredFinesses extends munit.FunSuite:
 			Vector("b4", "b3", "b2", "g4", "y5")
 		),
 			starting = Bob,
-			variant = Variant(1562, "White-Ones & Dark Prism (5 Suits)",
-				Vector("Red", "Yellow", "Green", "Blue", "Dark Prism"),
-				shorts = Some(Vector('r', 'y', 'g', 'b', 'i')),
-				specialRank = Some(1),
-				whiteS = true
+			variant = Variant("White-Ones & Dark Prism (5 Suits)",
+				"r-y-g-b-i.dark_1wh",
+				Vector(
+					Suit("Red", 'r', Nil),
+					Suit("Yellow", 'y', Nil),
+					Suit("Green", 'g', Nil),
+					Suit("Blue", 'b', Nil),
+					Suit("Dark Prism", 'i', Nil)
+				),
+				rankMods = Vector.fill(6)(Nil)
+					.updated(1, List(VarMod.Whitish))
 			)
 		)
 		.pipe(takeTurn("Bob clues green to Alice (slot 4)"))	// g1 self-finesse
