@@ -1456,3 +1456,26 @@ class TrashFinesse extends munit.FunSuite:
 
 		assert(asObserver.meta(asObserver.state.hands(Donald.ordinal)(2)).trash)
 		hasStatus(asObserver, Donald, 4, CardStatus.ChopMoved)
+
+	test("doesn't assume others would prompt into a trash bluff"):
+		val game = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("r1", "r1", "y1", "y1", "g1"),
+			Vector("b4", "b1", "g1", "p3", "p4")
+		),
+			starting = Bob,
+			playStacks = Some(Vector(5, 5, 5, 3, 0)),
+			init =
+				preClue[HGroup](Cathy, 4, Seq("purple")) andThen
+				preClue[HGroup](Cathy, 5, Seq("purple"))
+		)
+		.pipe(takeTurn("Bob clues 1 to Alice (slot 4)"))
+
+		// If this is a trash 1, Cathy will never try to prompt her purple cards.
+		hasStatus(game, Cathy, 1, CardStatus.Bluffed)
+
+		val notBluff = takeTurn("Cathy discards g1", "p1")(game)
+		hasInfs(notBluff, None, Alice, 4, Vector("p1"))
+
+		val bluff = takeTurn("Cathy plays b4", "p1")(game)
+		assert(bluff.common.orderKt(bluff, bluff.state.hands(Alice.ordinal)(3)))

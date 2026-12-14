@@ -51,7 +51,7 @@ object Identity:
 	  * @throws IllegalArgumentException If the ordinal is out of range to be converted.
 	 */
 	inline def fromOrd(ord: Int): Identity =
-		if ord >= 0 && ord < 30 then
+		if ord >= 0 && ord < 40 then
 			val suitIndex = ord / 5
 			val rank = (ord % 5) + 1
 			Identity(suitIndex, rank)

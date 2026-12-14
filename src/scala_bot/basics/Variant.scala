@@ -92,7 +92,7 @@ case class Variant(
 		else if rank == 1 && rankMods(rank).contains(VarMod.Scarce) then
 			2
 		else
-			Vector(3, 2, 2, 2, 1)(rank - 1)
+			Vector(3, 2, 2, 2, 1)(rank - 1) + (if rankMods(rank).contains(VarMod.Abundant) then 1 else 0)
 
 	def totalCards = allIds.summing(cardCount)
 
@@ -233,6 +233,7 @@ object Variant:
 						case "brra" => List(VarMod.Rainbowish, VarMod.Brownish)
 						case "whpi" => List(VarMod.Whitish, VarMod.Pinkish)
 						case "de"   => List(VarMod.Deceptive)
+						case "abundant" => List(VarMod.Abundant)
 						case _      => Nil
 					(rankMods.updated(rank, rankMods(rank) ++ varMods), gameMods)
 				case "emptyclues" =>

@@ -1198,7 +1198,18 @@ object HGroup:
 				val positionals = state.hands(playerIndex).filter: o =>
 					val index = state.hands(playerIndex).indexOf(o)
 
-					game.players(playerIndex).orderTrash(game, o) &&
+					val trashable = game.players(playerIndex).orderTrash(game, o) || {
+						// The player has the last 5 and can see a 4 in someone else's hand
+						state.remScore == 2 &&
+						(0 until state.variant.suits.length).exists: suitIndex =>
+							state.playStacks(suitIndex) == 3 &&
+							visibleFind(state, game.players(playerIndex), Identity(suitIndex, 4), cond = (p, _) => p != playerIndex).length == 1 &&
+							state.hands(playerIndex).exists: o2 =>
+								o2 != o &&
+								game.players(playerIndex).thoughts(o2).matches(Identity(suitIndex, 5), infer = true)
+					}
+
+					trashable &&
 					state.hands.zipWithIndex.exists: (hand, i) =>
 						i != playerIndex &&
 						hand.lift(index).exists: o2 =>

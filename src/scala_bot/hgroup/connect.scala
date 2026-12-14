@@ -233,11 +233,12 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 		overrideLayer = opts.insertingInto.exists(_.exists(prev.state.hands(reacting).contains))
 	)
 
-	if prompt.exists(!rainbowMismatch(prev, game, action, id, _)) then
+	if !opts.forTrashFinesse && prompt.exists(!rainbowMismatch(prev, game, action, id, _)) then
 		return tryPrompt(prompt.get)
 
 	// Try prompting a wrongly-ranked pink card
 	val tryPinkPrompt = state.variant.pinkish &&
+		!opts.forTrashFinesse &&
 		potentialFinesse.forall: f =>
 			if level < Level.Bluffs then
 				!game.common.thoughts(f).possible.intersect(state.playableSet).exists: i =>
