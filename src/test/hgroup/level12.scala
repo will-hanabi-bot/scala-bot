@@ -150,3 +150,45 @@ class Stale1s extends munit.FunSuite:
 		// Alice's y1 was blocking, so this is a play clue.
 		hasStatus(game, Alice, 5, CardStatus.None)
 		assertEquals(game.common.thinksPlayables(game, Alice.ordinal), Vector(game.state.hands(Alice.ordinal)(3)))
+
+	test("doesn't mark previous player stale when ending early game with PTD"):
+		val game = setup(HGroup.atLevel(12), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r3", "y3", "g3", "b3"),
+			Vector("r4", "y4", "g4", "b4"),
+			Vector("r5", "y4", "g4", "p4")
+		),
+			playStacks = Some(Vector(0, 0, 1, 0, 1)),
+			clueTokens = 4
+		)
+		.pipe(takeTurn("Alice clues 5 to Donald"))
+		.pipe(takeTurn("Bob discards b3", "p3"))				// ends early game with PTD on Alice
+		.pipe(takeTurn("Cathy clues 1 to Alice (slots 3,4)"))
+
+		// Bob had PTD on Alice, so Alice's 1s are not stale.
+		assertEquals(game.common.thinksPlayables(game, Alice.ordinal), Vector(game.state.hands(Alice.ordinal)(2), game.state.hands(Alice.ordinal)(3)))
+		assertEquals(game.common.thinksTrash(game, Alice.ordinal), Vector.empty)
+
+	test("clears staleness when a player later discards a blocking 1"):
+		val game = setup(HGroup.atLevel(12), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r3", "y3", "g3", "b3"),
+			Vector("r4", "y4", "g4", "b4"),
+			Vector("r4", "y4", "g4", "p4")
+		),
+			starting = Cathy,
+			playStacks = Some(Vector(0, 0, 1, 0, 1)),
+			clueTokens = 4
+		)
+		.pipe(takeTurn("Cathy discards b4", "p3"))				// ends early game; Alice is NOT previous player, so Alice is stale
+		.tap: g =>
+			assert(g.meta(g.state.hands(Alice.ordinal)(2)).staleIds.nonEmpty)
+		.pipe(takeTurn("Donald clues 4 to Cathy"))
+		.pipe(takeTurn("Alice discards r1 (slot 4)"))			// r1 could have blocked a 1 clue to Alice during early game
+		.tap: g =>
+			assert(g.meta(g.state.hands(Alice.ordinal)(3)).staleIds.isEmpty)
+		.pipe(takeTurn("Bob clues 1 to Alice (slots 3,4)"))
+
+		// Discarding r1 cleared staleness on Alice's remaining starting-hand cards.
+		assertEquals(game.common.thinksPlayables(game, Alice.ordinal), Vector(game.state.hands(Alice.ordinal)(2), game.state.hands(Alice.ordinal)(3)))
+		assertEquals(game.common.thinksTrash(game, Alice.ordinal), Vector.empty)
