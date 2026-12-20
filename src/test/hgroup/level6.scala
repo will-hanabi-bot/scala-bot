@@ -22,6 +22,47 @@ class General extends munit.FunSuite:
 
 		hasStatus(game, Bob, 5, CardStatus.ChopMoved)
 
+	test("understands a tccm on a stomped prompt"):
+		val game = setup(HGroup.atLevel(6), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("g4", "b4", "y5", "r2"),
+			Vector("p3", "y3", "b1", "b4"),
+			Vector("p4", "g1", "y1", "b5")
+		),
+			playStacks = Some(Vector(1, 2, 0, 0, 0))
+		)
+		.pipe(takeTurn("Alice clues 2 to Bob"))
+		.pipe(takeTurn("Bob clues 5 to Donald"))
+		.pipe(takeTurn("Cathy clues 3 to Alice (slots 2,3)"))
+		.tap: g =>
+			// The 3 clue could be r3 through Bob's r2, or y3 (playable now).
+			hasInfs(g, None, Alice, 2, Vector("r3", "y3"))
+		.pipe(takeTurn("Donald clues red to Bob"))
+
+		// Donald cluing red to Bob stomps the r2 prompt, proving Alice has y3 and chop moving Bob's y5.
+		hasInfs(game, None, Alice, 2, Vector("y3"))
+		hasStatus(game, Bob, 3, CardStatus.ChopMoved)
+
+	test("understands a tccm that cancels a symmetric waiting connection"):
+		val game = setup(HGroup.atLevel(6), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r4", "g4", "r5", "y2"),
+			Vector("b3", "y3", "y3", "b4"),
+			Vector("p4", "g1", "r4", "b5")
+		),
+			starting = Donald,
+			playStacks = Some(Vector(0, 1, 2, 2, 1)),
+			init = preClue[HGroup](Bob, 4, Vector("2"))
+		)
+		.pipe(takeTurn("Donald clues 4 to Cathy"))
+		.tap: g =>
+			// Cathy's b3 is finessed for b4, while Bob's y2 + Cathy's slot 1 form a symmetric y4 connection.
+			hasStatus(g, Cathy, 1, CardStatus.Finessed)
+		.pipe(takeTurn("Alice clues yellow to Bob"))
+
+		// Cancelling the symmetric y4 connection should not prevent yellow to Bob from being a TCCM.
+		hasStatus(game, Bob, 3, CardStatus.ChopMoved)
+
 	test("understands a tccm on self"):
 		val game = setup(HGroup.atLevel(6), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
