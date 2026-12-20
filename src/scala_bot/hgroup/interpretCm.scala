@@ -31,7 +31,7 @@ def isTrashClue(prev: HGroup, game: HGroup, action: ClueAction, focus: Int): Boo
 	if usefulIds.isEmpty then
 		!prev.common.orderKp(game, focus)
 	else
-		game.level >= Level.TrashMoves &&
+		// game.level >= Level.TrashMoves &&
 		usefulIds.length == 1 &&
 		state.isCritical(usefulIds.head) && {
 			val id = usefulIds.head

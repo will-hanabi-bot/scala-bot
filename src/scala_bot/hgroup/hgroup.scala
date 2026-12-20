@@ -128,15 +128,30 @@ case class HGroup(
 						wc.connections.tail.exists(c => c.order == o && c.hidden)
 					}
 
-				val unordered1 = (state.variant.pinkish || this.level < Level.BasicCM || state.playStacks.count(_ == 0) == 1) && unknown1s.contains(o) && !next1.contains(o)
+				val possibleGDtargets = unknown1s.dropWhile(this.meta(_).status != CardStatus.GentlemansDiscard)
 
 				val ambiguous1 = unknown1s.nonEmpty && {
-					val possibleGDtargets = unknown1s.dropWhile(this.meta(_).status != CardStatus.GentlemansDiscard)
 					possibleGDtargets.length > 1 &&
 					unknown1s.length > state.playStacks.count(_ == 0) &&
 					possibleGDtargets.length < unknown1s.length &&
 					o != possibleGDtargets.head
 				}
+
+				val unordered1 =
+					unknown1s.contains(o) &&
+					!next1.contains(o) &&
+					!possibleGDtargets.headOption.contains(o) &&{
+						state.variant.pinkish ||
+						this.level < Level.BasicCM ||
+						state.playStacks.count(_ == 0) == 1 || {
+							val missing1s = state.playStacks.zipWithIndex.collect:
+								case (0, suitIndex) => Identity(suitIndex, 1)
+							.filter(visibleFind(state, player, _, symmetric = true).forall(!state.deck(_).clued))
+
+							val index1 = order1s(unknown1s).indexOf(o)
+							index1 >= missing1s.length
+						}
+					}
 
 				val potentialClandestine =
 					val dependentConns = waiting.filter(w => !w.symmetric && w.connections.exists(_.order == o))
@@ -707,6 +722,38 @@ case class HGroup(
 				cms.foldLeft(this)(_.withMeta(_)(_.copy(status = CardStatus.ChopMoved)))
 
 			case _ => this
+
+	/** Returns the card most likely to be playable, breaking ties by leftmost.
+	  * If all cards are known unplayble, returns `None`.
+	  */
+	def anxietyPlay(player: Player, playerIndex: Int): Option[Int] =
+		val hand = state.hands(playerIndex)
+		val allPoss = hand.map: o =>
+			// Must include symmetric ids that they are unsure about
+			waiting.foldLeft(player.thoughts(o).possibilities): (acc, wc) =>
+				if wc.symmetric && wc.receiver == playerIndex then
+					wc.connections.find(_.order == o).fold(acc): conn =>
+						acc.union(conn.ids)
+				else
+					acc
+
+		val playableExists = allPoss.exists(_.intersect(state.playableSet).nonEmpty)
+
+		Option.when(playableExists):
+			val (_, index) = allPoss.zipWithIndex.maxBy: (poss, i) =>
+				val percent =
+					val playIds = poss.intersect(state.playableSet)
+
+					if state.variant.inverted then
+						val invertedChance = playIds.filter(state.isInverted).length.toDouble / poss.length
+						val nonInvertedChance = playIds.filter(!state.isInverted(_)).length.toDouble / poss.length
+						invertedChance.max(nonInvertedChance)
+					else
+						playIds.length.toDouble / poss.length
+				percent * 1000 - i
+
+			hand(index)
+
 object HGroup:
 	private def init(
 		tableID: Int,
@@ -1073,7 +1120,7 @@ object HGroup:
 									as :+ (PerformAction.tryDiscard(game, chop.get), action, value)
 
 							if allActions.isEmpty then
-								val anxietyPlay = me.anxietyPlay(state, state.ourPlayerIndex)
+								val anxietyPlay = game.anxietyPlay(me, state.ourPlayerIndex)
 
 								if game.level >= Level.Stalling && anxietyPlay.isDefined then
 									Log.info("anxiety play!")

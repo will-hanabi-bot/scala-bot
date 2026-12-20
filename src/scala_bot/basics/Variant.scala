@@ -200,17 +200,16 @@ object Variant:
 				.when(_ => mods.contains("inv")): s =>
 					s"$s Inverted"
 
-			val short = colour.name match
+			val shortName = if colour.name.startsWith("Dark") then colour.name.drop(5) else colour.name
+
+			val short = shortName match
 				case "Black" => 'k'
 				case "Pink" => 'i'
 				case "Brown" => 'n'
 				case _ =>
-					val abbreviation = colour.abbreviation.getOrElse(colour.name.charAt(0).toLower)
-					if !suits.exists(_.abbreviation == abbreviation) then
-						abbreviation
-					else
-						colour.name.toLowerCase.find(c => !suits.exists(_.abbreviation == c)).getOrElse:
-							throw new IllegalArgumentException(s"No unused character found for suit '$name'!")
+					val attemptChars = colour.abbreviation.concat(shortName.toLowerCase)
+					attemptChars.find(c => !suits.exists(_.abbreviation == c)).getOrElse:
+						throw new IllegalArgumentException(s"No unused character found for suit '${colour.name}'!")
 
 			(suits :+ Suit(fullName, short, VarMod.extract(colour.name)))
 

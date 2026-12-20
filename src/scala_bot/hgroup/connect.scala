@@ -680,7 +680,7 @@ def connect(ctx: ClueContext, id: Identity, looksDirect: Boolean, thinksStall: F
 	)
 
 	loop(game, state.playStacks(id.suitIndex) + 1, Nil, initialConnCtx, initialOpts).flatMap:
-		case (Left(conns), bluffed) =>
+		case (Left(_), bluffed) =>
 			val truthConns =
 				if game.level >= Level.Bluffs && !assumeTruth && bluffed then
 					Log.highlight(Console.MAGENTA, "bluff connection failed, retrying true finesse")
@@ -690,9 +690,11 @@ def connect(ctx: ClueContext, id: Identity, looksDirect: Boolean, thinksStall: F
 
 			if truthConns.nonEmpty then
 				truthConns
-			else if conns.existsM { case _: KnownConn => true } then
-				val newIgnore = ignore.incl(conns.collectFirst { case c: KnownConn => c.order }.get)
-				connect(ctx, id, looksDirect, thinksStall, ignoreKnown = newIgnore, findOwn = findOwn, assumeTruth = assumeTruth, preferOwn = preferOwn, forTrashFinesse = forTrashFinesse)
+			// NOTE: This appears to be a bad dupe tech inclusion, see test "doesn't give a bad duplicitous blind-play".
+			// else if conns.existsM { case _: KnownConn => true } then
+			// 	val newIgnore = ignore.incl(conns.collectFirst { case c: KnownConn => c.order }.get)
+			// 	Log.info(s"trying again without ${newIgnore.fmt}")
+			// 	connect(ctx, id, looksDirect, thinksStall, ignoreKnown = newIgnore, findOwn = findOwn, assumeTruth = assumeTruth, preferOwn = preferOwn, forTrashFinesse = forTrashFinesse)
 			else
 				List.empty
 

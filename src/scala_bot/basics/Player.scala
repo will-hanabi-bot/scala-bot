@@ -459,29 +459,6 @@ case class Player(
 					(if percent == 1 then p.rank * 5 else 0) + p.rank - hypoStacks(p.suitIndex)
 		}._1
 
-	/** Returns the card most likely to be playable, breaking ties by leftmost.
-	  * If all cards are known unplayble, returns `None`.
-	  */
-	def anxietyPlay(state: State, playerIndex: Int): Option[Int] =
-		val hand = state.hands(playerIndex)
-		val playableExists = hand.exists: o =>
-			thoughts(o).possibilities.intersect(state.playableSet).nonEmpty
-
-		Option.when(playableExists):
-			hand.zipWithIndex.maxBy: (o, i) =>
-				val poss = thoughts(o).possibilities
-				val percent =
-					val playIds = poss.intersect(state.playableSet)
-
-					if state.variant.inverted then
-						val invertedChance = playIds.filter(state.isInverted).length.toDouble / poss.length
-						val nonInvertedChance = playIds.filter(!state.isInverted(_)).length.toDouble / poss.length
-						invertedChance.max(nonInvertedChance)
-					else
-						playIds.length.toDouble / poss.length
-				percent * 1000 - i
-			._1
-
 	/** Returns how many copies of the given id are unseen by this player. */
 	def unknownIds(state: State, id: Identity) =
 		val visibleCount = state.heldOrders.filter(thoughts(_).matches(id)).size

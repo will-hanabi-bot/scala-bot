@@ -3,7 +3,7 @@ package tests.hgroup.level9
 import cats.effect.unsafe.implicits.global
 
 import scala_bot.basics._
-import scala_bot.test.{Colour, hasInfs, hasStatus, Player, preClue, setup, takeTurn, TestVariant}, Player._
+import scala_bot.test.{Colour, fullyKnown, hasInfs, hasStatus, Player, preClue, setup, takeTurn, TestVariant}, Player._
 import scala_bot.hgroup.{HGroup, StallInterp}
 
 import scala_bot.utils.{pipe, tap}
@@ -682,3 +682,19 @@ class Anxiety extends munit.FunSuite:
 		val clues = Seq(PerformAction.Rank(Bob.ordinal, 3), PerformAction.Colour(Bob.ordinal, Colour.Red.ordinal))
 		val action = game.takeAction.unsafeRunSync()
 		assert(clues.contains(action), s"Expected clue, got ${action.fmt(game)}")
+
+	test("doesn't give a lock clue that looks like anxiety"):
+		val game = setup(HGroup.atLevel(9), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("y2", "y3", "b5", "p5", "g4"),
+			Vector("y1", "g4", "p4", "r4", "r4")
+		),
+			starting = Cathy,
+			playStacks = Some(Vector(1, 0, 0, 0, 0)),
+			clueTokens = 2,
+			init = fullyKnown(Bob, 5, "g4")
+		)
+		.pipe(takeTurn("Cathy clues 5 to Bob"))
+
+		// Alice should clue 2 to Bob instead of 3, since Bob will suspect r3 and bomb slot 1 from anxiety.
+		assertEquals(game.takeAction.unsafeRunSync(), PerformAction.Rank(Bob.ordinal, 2))
