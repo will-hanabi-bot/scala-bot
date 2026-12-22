@@ -112,7 +112,7 @@ def interpretTransfer(ctx: DiscardContext, holder: Int, dupe: Option[Int]): (Dis
 				case None => None
 				case Some(f) =>
 					game.me.thoughts(f).id() match
-						case None => Some(f)
+						case None if game.common.thoughts(f).possible.contains(id) => Some(f)
 						case Some(i) if i.matches(id) => Some(f)
 						case _ => None
 
@@ -173,7 +173,7 @@ def transferWCs(ctx: DiscardContext, result: DiscardResult): HGroup =
 
 					wc.when(_ => connIndex != -1): _ =>
 						Log.info(s"rewriting wc ${state.logConns(wc.connections, wc.inferences)}")
-						wc.copy(connections = wc.connections.updated(connIndex, KnownConn(
+						wc.withConnections(wc.connections.updated(connIndex, KnownConn(
 							reacting = state.holderOf(sarcastic),
 							order = sarcastic,
 							id = id
@@ -192,7 +192,7 @@ def transferWCs(ctx: DiscardContext, result: DiscardResult): HGroup =
 							else
 								orders.head
 
-						wc.copy(connections = wc.connections.updated(connIndex, PlayableConn(
+						wc.withConnections(wc.connections.updated(connIndex, PlayableConn(
 							reacting = state.holderOf(order),
 							order = order,
 							linked = orders,
@@ -206,7 +206,7 @@ def transferWCs(ctx: DiscardContext, result: DiscardResult): HGroup =
 
 					wc.when(_ => connIndex != -1): _ =>
 						Log.info(s"rewriting wc ${state.logConns(wc.connections, wc.inferences)}")
-						wc.copy(connections = wc.connections.updated(connIndex, PlayableConn(
+						wc.withConnections(wc.connections.updated(connIndex, PlayableConn(
 							reacting = state.holderOf(orders.head),
 							order = orders.head,
 							linked = orders,
@@ -567,13 +567,13 @@ def interpretPosDc(ctx: DiscardContext): Option[HGroup] =
 				val focus = conns.last.order
 				Some:
 					g.copy(
-						waiting = WaitingConnection(
+						waiting = PositionalWC(
 							connections = conns,
 							giver = playerIndex,
 							receiver = targets.last._1,
 							turn = state.turnCount,
 							focus = focus,
-							inferences = IdentitySet.from(state.deck(focus).id())
+							inference = state.deck(focus).id().getOrElse(Identity(0, 1))
 						) +: g.waiting,
 						dcStatus = DcStatus.None,
 						dda = None

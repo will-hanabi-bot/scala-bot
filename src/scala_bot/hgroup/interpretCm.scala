@@ -161,7 +161,7 @@ def interpret5cm(ctx: ClueContext, log: Boolean = true): Result5cm =
 		game.inEndgame ||
 		clue != BaseClue(ClueKind.Rank, 5) ||
 		prev.state.deck(focus).clued ||
-		game.inEarlyGame ||
+		(game.inEarlyGame && game.level < Level.Stalling) ||
 		chop.forall(orders.contains)
 
 	if not5cm then

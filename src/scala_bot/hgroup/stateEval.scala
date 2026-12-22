@@ -353,13 +353,28 @@ def _evalAction(game: HGroup, action: Action): Double =
 				Log.info(f"${action.fmt(state)}%s: $best%.2f (${hypoGame.lastMove.get}%s) + $bonus")
 				best + bonus
 
-		case PlayAction(playerIndex, order, id) if id.isDefined =>
+		case PlayAction(playerIndex, order, Some(id)) =>
 			val hypoGame = game.copy(allowFindOwn = false).simulate(action)
 
 			if hypoGame.lastMove == Some(PlayInterp.Mistake) then
 				-100.0
 			else
-				val bonus = if game.isBlindPlaying(order) && !game.findDiscardable(state.ourPlayerIndex).contains(order) then 1.0 else 0
+				val bonus =
+					if game.isBlindPlaying(order) && !game.findDiscardable(state.ourPlayerIndex).contains(order) then
+						1.0
+					else
+						// Apply bonus based on priority
+						val connects = id.next.fold(Vector.empty)(visibleFind(state, game.players(playerIndex), _, infer = true))
+						val otherConnects = connects.filter(state.holderOf(_) != playerIndex)
+
+						if otherConnects.exists(game.meta(_).status == CardStatus.Finessed) then
+							0.5
+						else if otherConnects.nonEmpty then
+							0.002
+						else if connects.nonEmpty then
+							0.001
+						else
+							0
 				val best = advance(game, hypoGame, 1)
 				Log.info(f"${action.fmt(state)}%s: $best%.2f (${hypoGame.lastMove.get}%s) + $bonus")
 				best + bonus

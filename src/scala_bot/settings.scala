@@ -1,6 +1,6 @@
 package scala_bot
 
-val BOT_VERSION = "v1.5.2 (scala-bot)"
+val BOT_VERSION = "v1.5.3 (scala-bot)"
 val MAX_H_LEVEL = 14
 
 enum Convention:

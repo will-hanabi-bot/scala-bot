@@ -7,6 +7,7 @@ import scala_bot.endgame.EndgameSolver
 import scala_bot.lib.{FastBitSet, Frac}
 import scala_bot.utils._
 import scala_bot.logger.{Log, Logger, LogLevel}
+import scala_bot.endgame.findRemainingIds
 
 enum Positional:
 	case Brown, Mud, Pink, TrashPush
@@ -441,7 +442,10 @@ case class HGroup(
 			reclue &&
 			clue.value <= hand.length &&
 			orders.contains(hand(clue.value - 1)) &&
-			List(orders.max, hand(clue.value - 1)).forall(this.knownAs(_, PINKISH))
+			List(orders.max, hand(clue.value - 1)).forall: o =>
+				this.common.thoughts(o).possible.forall: i =>
+					state.variant.suits(i.suitIndex).pinkish ||
+					state.variant.rankMods(i.rank).contains(VarMod.Pinkish)
 
 		if pinkChoiceTempo then
 			return FocusResult(hand(clue.value - 1), positional = Some(Positional.Pink))
@@ -1301,6 +1305,22 @@ object HGroup:
 		override def preferEndgameDiscard(game: HGroup, playerIndex: Int): Boolean =
 			val state = game.state
 
+			def uncluable(holder: Int, order: Int) =
+				state.allValidClues(holder).forall: clue =>
+					game.determineFocus(game, Action.fromClue(game.state, clue, playerIndex)).focus != order
+
+			// We know where all the remaining useful cards are
+			if findRemainingIds(game)._1.forall((id, _) => !state.isUseful(id)) then
+				// All playable cards are unknown and blocked from being focused
+				val noCluePossible = state.playableSet.forall: id =>
+					val order = visibleFind(state, game.me, id).head
+					val holder = state.holderOf(order)
+
+					holder != playerIndex && !game.common.hypoPlays.contains(order) && uncluable(state.holderOf(order), order)
+
+				if noCluePossible then
+					return true
+
 			if state.remScore > 2 then
 				return false
 
@@ -1320,8 +1340,7 @@ object HGroup:
 
 			// Prefer discarding when no clue can focus the remaining card, or there is no remaining card visible.
 			remaining.forall: (holder, order) =>
-				!state.allValidClues(holder).exists: clue =>
-					game.determineFocus(game, Action.fromClue(game.state, clue, playerIndex)).focus == order
+				uncluable(holder, order)
 
 		override def injectReplay(orig: HGroup, hypo: HGroup): HGroup =
 			hypo.copy(

@@ -125,6 +125,6 @@ def occamsRazor(ctx: ClueContext, fps: Seq[FocusPossibility], playerIndex: Int, 
 					case c: FinesseConn => c.reacting == playerIndex && nextUnknown(fp).exists(_.order == c.order)
 					case c: PlayableConn => c.insertingInto.nonEmpty && c.reacting == playerIndex && nextUnknown(fp).exists(_.order == c.order)
 
-		simplest ++ sameSelfStart.map(_.copy(complicated = true))
+		simplest ++ sameSelfStart.map { case f: RegularFP => f.copy(complicated = true); case f => f }
 
 	.pipe(filterDominated(ctx, _))

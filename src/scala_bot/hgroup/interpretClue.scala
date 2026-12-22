@@ -208,7 +208,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 		for
 			inf <- common.thoughts(focus).inferred if validSave(inf)
 		yield
-			FocusPossibility(IdentitySet.single(inf), Nil, ClueInterp.Save, save = true)
+			SaveFP(inf)
 
 	if savePoss.nonEmpty then
 		Log.info(s"found saves: [${savePoss.foldLeft(IdentitySet.empty)((a, fp) => a.union(fp.ids)).fmt(state)}]")
@@ -239,7 +239,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 
 	val considerTrash = rawTrashFocusPoss.nonEmpty && (
 		receiver == state.ourPlayerIndex ||
-		rawTrashFocusPoss.exists(fp => !fp.symmetric && !fp.needsBlindPlay) ||
+		rawTrashFocusPoss.exists(fp => !fp.symmetric && !fp.isBlindTrashFinesse) ||
 		!normalFocusPoss.exists(fp => !fp.symmetric && state.deck(focus).id().exists(fp.ids.contains))
 	)
 

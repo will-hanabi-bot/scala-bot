@@ -263,7 +263,7 @@ case class BotClient(
 									).flatten
 
 									List(
-										Some(s"$order: ${state.logId(order)} ${meta.status}"),
+										Some(s"$order: ${state.logId(order)} ${meta.status}${if state.deck(order).clued then " (clued)" else ""}"),
 										Some(s"inferred: [${p.strInfs(state, order)}]"),
 										p.thoughts(order).infoLock.mapA(info => s"info lock: [${info.fmt(state)}]"),
 										Some(s"possible: [${p.strPoss(state, order)}]"),

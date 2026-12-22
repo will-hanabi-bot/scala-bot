@@ -109,7 +109,7 @@ def targetPlay(ctx: ClueContext, targetOrder: Int): (Option[ClueInterp], RefSiev
 			inf   <- common.thoughts(targetOrder).inferred if !state.isBasicTrash(inf) && visibleFind(state, common, inf, infer = true, excludeOrder = targetOrder).isEmpty
 			conns <- connect(ctx, targetOrder, inf, unknown)
 		yield
-			FocusPossibility(IdentitySet.single(inf), conns, ClueInterp.Play)
+			RegularFP(inf, conns)
 
 	Log.info(s"focus possibilities [${focusPoss.foldLeft(IdentitySet.empty)((a, fp) => a.union(fp.ids)).fmt(state)}]")
 
@@ -130,7 +130,7 @@ def targetPlay(ctx: ClueContext, targetOrder: Int): (Option[ClueInterp], RefSiev
 					Log.warn(s"targeting an unplayable card!")
 					(None, game)
 				else
-					val newFps = focusPoss :+ FocusPossibility(IdentitySet.single(id), conns.get, ClueInterp.Play)
+					val newFps = focusPoss :+ RegularFP(id, conns.get)
 					(Some(ClueInterp.Play), resolvePlay(ctx, targetOrder, newFps, targetId))
 
 		case _ =>
@@ -166,13 +166,13 @@ def resolvePlay(ctx: ClueContext, targetOrder: Int, focusPoss: Seq[FocusPossibil
 	.pipe: g =>
 		g.copy(
 			waiting = g.waiting :++ focusPoss.collect:
-				case fp if fp.connections.nonEmpty => WaitingConnection(
+				case fp if fp.connections.nonEmpty => RegularWC(
 					fp.connections,
 					giver,
 					receiver,
 					g.state.turnCount,
 					targetOrder,
-					fp.ids,
+					fp.ids.head,
 					symmetric = targetId.exists(!fp.ids.contains(_))
 				)
 		)

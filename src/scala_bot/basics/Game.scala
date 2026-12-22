@@ -129,9 +129,6 @@ trait Game:
 	/** Whether the convention considers a player with a card that has PTD to be loaded. */
 	def loadedOnPtd: Boolean = false
 
-	/** Whether the convention considers rank-clued cards to be !inverted when determining playability. */
-	def assumeNotInverted: Boolean = false
-
 trait GameOps[G <: Game]:
 	/** Returns a copy of the game state, but restarted from the beginning.
 	  * @param game     The current game state.
