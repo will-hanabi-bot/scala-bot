@@ -233,7 +233,7 @@ object Reactor:
 					_.copy(waiting = None)
 				.pipe: g =>
 					val (interp, interpGame) = g.nextInterp match
-						case _ if g.state.options.emptyClues && orders.isEmpty =>
+						case _ if g.state.variant.emptyClues && orders.isEmpty =>
 							Log.highlight(Console.YELLOW, "empty clue!")
 							(ClueInterp.Useless, g)
 
@@ -340,7 +340,7 @@ object Reactor:
 
 					g.waiting match
 						case Some(wc) =>
-							if id.exists(i => state.variant.suits(i.suitIndex).suitType.inverted) then
+							if id.exists(i => state.variant.suits(i.suitIndex).inverted) then
 								reactPlay(prev, g, playerIndex, order, wc)
 							else
 								reactDiscard(prev, g, playerIndex, order, wc)
@@ -398,7 +398,7 @@ object Reactor:
 					.pipe: g =>
 						g.waiting match
 							case Some(wc) =>
-								if id.exists(i => game.state.variant.suits(i.suitIndex).suitType.inverted) then
+								if id.exists(i => game.state.variant.suits(i.suitIndex).inverted) then
 									reactDiscard(prev, g, playerIndex, order, wc)
 								else
 									reactPlay(prev, g, playerIndex, order, wc)
