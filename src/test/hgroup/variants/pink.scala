@@ -449,8 +449,6 @@ class PinkPrompts extends munit.FunSuite:
 		hasStatus(game, Alice, 1, CardStatus.None)
 		hasInfs(game, None, Alice, 4, Vector("i3"))
 
-
-
 class PinkChoiceTempo extends munit.FunSuite:
 	override def beforeAll() = Logger.setLevel(LogLevel.Off)
 
@@ -564,7 +562,11 @@ class PinkChoiceTempo extends munit.FunSuite:
 			Vector("i1", "g4", "g4", "r4", "y4")
 		),
 			starting = Bob,
-			variant = TestVariant.PinkLPink6,
+			variant = Variant.create(
+				"Pink & Light Pink (6 Suits)",
+				Vector("Red", "Yellow", "Green", "Blue", "Pink", "Light Pink"),
+				Vector('r', 'y', 'g', 'b', 'i', 'l')
+			),
 			clueTokens = 7
 		)
 		.pipe(takeTurn("Bob clues 1 to Alice (slots 2,3,4)"))

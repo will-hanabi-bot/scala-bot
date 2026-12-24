@@ -31,9 +31,9 @@ class GoodTouch extends munit.FunSuite:
 		),
 			starting = Bob,
 			playStacks = Some(Vector(5, 5, 5, 2, 1)),
-			variant = Variant(813, "Light Pink & Gray (5 Suits)",
+			variant = Variant.create("Light Pink & Gray (5 Suits)",
 				Vector("Red", "Yellow", "Green", "Light Pink", "Gray"),
-				shorts = Some(Vector('r', 'y', 'g', 'i', 'a')))
+				Vector('r', 'y', 'g', 'i', 'a'))
 		)
 		.pipe(takeTurn("Bob clues 3 to Alice (slot 2)"))
 		.pipe(takeTurn("Alice plays i3 (slot 2)"))

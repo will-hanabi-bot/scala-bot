@@ -210,7 +210,7 @@ def advance(orig: HGroup, game: HGroup, offset: Int): Double =
 	else if player.thinksLocked(game, playerIndex) then
 		Log.info(s"${indent(offset)}${state.names(playerIndex)} locked!")
 		if !state.canClue then
-			val (order, isAnxiety) = player.anxietyPlay(state, playerIndex) match
+			val (order, isAnxiety) = game.anxietyPlay(player, playerIndex) match
 				case Some(anxiety) if game.level >= Level.Stalling =>
 					(anxiety, true)
 				case _ =>
@@ -353,13 +353,28 @@ def _evalAction(game: HGroup, action: Action): Double =
 				Log.info(f"${action.fmt(state)}%s: $best%.2f (${hypoGame.lastMove.get}%s) + $bonus")
 				best + bonus
 
-		case PlayAction(playerIndex, order, id) if id.isDefined =>
+		case PlayAction(playerIndex, order, Some(id)) =>
 			val hypoGame = game.copy(allowFindOwn = false).simulate(action)
 
 			if hypoGame.lastMove == Some(PlayInterp.Mistake) then
 				-100.0
 			else
-				val bonus = if game.isBlindPlaying(order) && !game.findDiscardable(state.ourPlayerIndex).contains(order) then 1.0 else 0
+				val bonus =
+					if game.isBlindPlaying(order) && !game.findDiscardable(state.ourPlayerIndex).contains(order) then
+						1.0
+					else
+						// Apply bonus based on priority
+						val connects = id.next.fold(Vector.empty)(visibleFind(state, game.players(playerIndex), _, infer = true))
+						val otherConnects = connects.filter(state.holderOf(_) != playerIndex)
+
+						if otherConnects.exists(game.meta(_).status == CardStatus.Finessed) then
+							0.5
+						else if otherConnects.nonEmpty then
+							0.002
+						else if connects.nonEmpty then
+							0.001
+						else
+							0
 				val best = advance(game, hypoGame, 1)
 				Log.info(f"${action.fmt(state)}%s: $best%.2f (${hypoGame.lastMove.get}%s) + $bonus")
 				best + bonus
@@ -391,10 +406,10 @@ def _evalAction(game: HGroup, action: Action): Double =
 				-100.0
 			else
 				val best = advance(game, hypoGame, 1)
-				Log.info(f"${action.fmt(state)}%s: $best%.2f (${hypoGame.lastMove.get}%s)")
+				Log.info(f"${action.fmt(state)}%s (trash): $best%.2f (${hypoGame.lastMove.get}%s)")
 				best
 
-		case DiscardAction(_, order, _, _) if !state.deck(order).clued =>
+		case DiscardAction(_, order, _, _) if !game.isTouched(order) =>
 			val hypoGame = game.copy(allowFindOwn = false).simulate(action)
 
 			if hypoGame.lastMove == Some(DiscardInterp.Mistake) then
@@ -421,7 +436,14 @@ def _evalAction(game: HGroup, action: Action): Double =
 				if hypoGame.lastMove == Some(DiscardInterp.Mistake) then
 					Left(-100.0)
 				else
-					val best = advance(game, hypoGame, 1) + (if hypoGame.lastMove == Some(DiscardInterp.Sarcastic) then 0.5 else 0)
+					val dcValue =
+						if hypoGame.lastMove == Some(DiscardInterp.Sarcastic) && !game.inEndgame then
+							// Certain Discards are very important
+							if !state.deck(order).clued then 1.2 else 0.7
+						else
+							0
+
+					val best = advance(game, hypoGame, 1) + dcValue
 					Log.info(f"${action.fmt(state)}%s: $best%.2f (${hypoGame.lastMove.get}%s)")
 					Right(best + accValue)
 			.when(_ != -100):
