@@ -97,7 +97,7 @@ def unacceptableClue(prev: HGroup, game: HGroup, @annotation.unused action: Clue
 				card.id().exists: id =>
 					o > chop &&
 					id.rank == 5 &&
-					!state.variant.suits(id.suitIndex).suitType.brownish &&
+					!state.variant.suits(id.suitIndex).brownish &&
 					!card.clued
 
 			oldest5.filter: o =>
@@ -180,7 +180,7 @@ def interpClue(ctx: ClueContext): HGroup =
 	val ClueContext(prev, game, action, _) = ctx
 	val ClueAction(giver, _, orders, clue) = action
 
-	if game.state.options.emptyClues && orders.isEmpty then
+	if game.state.variant.emptyClues && orders.isEmpty then
 		Log.highlight(Console.YELLOW, "empty clue!")
 		return game.withMove(ClueInterp.Useless)
 
@@ -208,7 +208,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 		for
 			inf <- common.thoughts(focus).inferred if validSave(inf)
 		yield
-			FocusPossibility(IdentitySet.single(inf), Nil, ClueInterp.Save, save = true)
+			SaveFP(inf)
 
 	if savePoss.nonEmpty then
 		Log.info(s"found saves: [${savePoss.foldLeft(IdentitySet.empty)((a, fp) => a.union(fp.ids)).fmt(state)}]")
@@ -239,7 +239,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 
 	val considerTrash = rawTrashFocusPoss.nonEmpty && (
 		receiver == state.ourPlayerIndex ||
-		rawTrashFocusPoss.exists(fp => !fp.symmetric && !fp.needsBlindPlay) ||
+		rawTrashFocusPoss.exists(fp => !fp.symmetric && !fp.isBlindTrashFinesse) ||
 		!normalFocusPoss.exists(fp => !fp.symmetric && state.deck(focus).id().exists(fp.ids.contains))
 	)
 
@@ -307,7 +307,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 			if simplestOwn.isEmpty then
 				Log.warn("no inferences!")
 
-				if giver != state.ourPlayerIndex && game.state.variant.inverted && chop && clue.kind == ClueKind.Colour && state.variant.colourableSuits(clue.value).suitType.inverted then
+				if giver != state.ourPlayerIndex && game.state.variant.inverted && chop && clue.kind == ClueKind.Colour && state.variant.colourableSuits(clue.value).inverted then
 					Log.info(s"orange fix on trash!")
 					game.withThought(focus)(t => t.copy(inferred = IdentitySet.empty))
 						.withMeta(focus)(_.copy(trash = true))

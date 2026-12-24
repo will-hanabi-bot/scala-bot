@@ -53,10 +53,10 @@ def colourSave(prev: HGroup, action: ClueAction, id: Identity, focus: Int): Bool
 	if !state.variant.cardTouched(id, clue) || !thought.possible.contains(id) || state.isBasicTrash(id) || state.isPlayable(id) then
 		return false
 
-	if rank == 5 && suit.name != "Black" && !suit.suitType.brownish then
+	if rank == 5 && suit.name != "Black" && !suit.brownish then
 		return false
 
-	if state.variant.criticalRank.contains(rank) then
+	if state.variant.rankMods(rank).contains(VarMod.Critical) then
 		return false
 
 	if suit.name == "Black" && (rank == 2 || rank == 5) then
@@ -73,7 +73,7 @@ def colourSave(prev: HGroup, action: ClueAction, id: Identity, focus: Int): Bool
 		if fillIns < 2 && trash == 0 then
 			return false
 
-	if suit.suitType.brownish && prev.common.thinksLoaded(prev, receiver) then
+	if suit.brownish && prev.common.thinksLoaded(prev, receiver) then
 		return false
 
 	if "Dark Rainbow|Dark Prism".r.unanchored.matches(suit.name) then
@@ -101,12 +101,12 @@ def colourSave(prev: HGroup, action: ClueAction, id: Identity, focus: Int): Bool
 	if suit.name.contains("Cocoa") && clue.value != muddySaveColour then
 		return false
 
-	if suit.suitType.inverted && suit.suitType.dark && (rank == 1 || rank == 2 || rank == 5) then
+	if suit.inverted && suit.dark && (rank == 1 || rank == 2 || rank == 5) then
 		return false
 
 	state.isCritical(id) ||
-	(suit.suitType.brownish && rank == 2) ||
-	(suit.suitType.inverted && (rank == 3 || rank == 4))
+	(suit.brownish && rank == 2) ||
+	(suit.inverted && (rank == 3 || rank == 4))
 
 def rankSave(prev: HGroup, action: ClueAction, id: Identity, focus: Int): Boolean =
 	val state = prev.state
@@ -123,7 +123,7 @@ def rankSave(prev: HGroup, action: ClueAction, id: Identity, focus: Int): Boolea
 		return false
 
 	val loaded34 = prev.common.thinksLoaded(prev, receiver) &&
-		(state.variant.suits.exists(s => s.suitType.whitish && !s.suitType.brownish) || state.includesVariant("Dark Rainbow|Dark Prism".r)) &&
+		(state.variant.suits.exists(s => s.whitish && !s.brownish) || state.includesVariant("Dark Rainbow|Dark Prism".r)) &&
 		(rank == 3 || rank == 4)
 
 	if loaded34 then
@@ -229,7 +229,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 		!positional.contains(Positional.Pink) && clue.kind == ClueKind.Rank &&
 		orders.forall(o => prev.state.deck(o).clued && game.knownAs(o, PINKISH)) &&
 		state.variant.suits.zipWithIndex.forall: (suit, suitIndex) =>
-			!suit.suitType.pinkish ||
+			!suit.pinkish ||
 			common.isTrash(game, Identity(suitIndex, clue.value), focus)
 		&&
 		game.common.thoughts(focus).possible.difference(state.criticalSet).exists:
@@ -252,7 +252,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 			.withMeta(focus): m =>
 				m.copy(trash = m.trash ||
 					state.variant.suits.zipWithIndex.forall: (suit, suitIndex) =>
-						!suit.suitType.pinkish ||
+						!suit.pinkish ||
 						game.state.isBasicTrash(Identity(suitIndex, clue.value))
 				)
 			.withMove:
@@ -263,7 +263,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 
 	val specialOrangeSituation = state.variant.inverted &&
 		clue.kind == ClueKind.Colour &&
-		state.variant.colourableSuits(clue.value).suitType.inverted
+		state.variant.colourableSuits(clue.value).inverted
 
 	if specialOrangeSituation then
 		val chopFix = chop && state.deck(focus).id().exists: id =>
