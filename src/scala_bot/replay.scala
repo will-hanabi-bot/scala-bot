@@ -61,9 +61,8 @@ def fetchGame(args: Seq[String]) =
 		throw new IllegalArgumentException(s"Replay only has ${players.length} players!")
 
 	Variant.init()
-	val variant = Variant.getVariant(options.variantName)
 
-	val state = State(players, index, variant, options)
+	val state = State(players, index, options.variant)
 	convention match
 		case Convention.Reactor =>
 			val game = Reactor(0, state, false).copy(catchup = true)

@@ -1,6 +1,5 @@
 package scala_bot.basics
 
-import scala_bot.TableOptions
 import scala_bot.lib.FastBitSet
 import scala_bot.utils._
 import scala.util.matching.Regex
@@ -35,8 +34,7 @@ case class State(
 
 	ourPlayerIndex: Int,
 	actionList: Vector[List[Action]] = Vector(),
-	currentPlayerIndex: Int = 0,
-	options: TableOptions
+	currentPlayerIndex: Int = 0
 ):
 	def withDiscard(id: Identity, order: Int) =
 		val Identity(suitIndex, rank) = id
@@ -143,7 +141,8 @@ case class State(
 	def allValidClues(receiver: Int) =
 		val rankClues =
 			for
-				rank <- (1 to 5).view if !(variant.specialRank.contains(rank) && (variant.pinkS || variant.brownS || variant.deceptiveS))
+				rank <- (1 to 5).view if !variant.rankMods(rank).exists(v =>
+					v == VarMod.Pinkish || v == VarMod.Brownish || v == VarMod.Deceptive)
 			yield
 				Clue(ClueKind.Rank, rank, receiver)
 
@@ -186,7 +185,7 @@ case class State(
 		if short.length != 2 then
 			throw new IllegalArgumentException(s"Short should be exactly 2 characters! (eg. r5)")
 
-		val suitIndex = variant.shortForms.indexOf(short.charAt(0))
+		val suitIndex = variant.suits.indexWhere(_.abbreviation == short.charAt(0))
 		if suitIndex == -1 then
 			throw new IllegalArgumentException(s"Colour $short doesn't exist in selected variant!")
 
@@ -196,7 +195,7 @@ case class State(
 		Identity(suitIndex, short.charAt(1) - '0')
 
 	def logId(id: Identity) =
-		s"${variant.shortForms(id.suitIndex)}${id.rank}"
+		s"${variant.suits(id.suitIndex).abbreviation}${id.rank}"
 
 	def logId(id: Option[Identity]): String =
 		id match
@@ -233,7 +232,7 @@ case class State(
 		s"[${conns.map(logConn).mkString(" -> ")}$terminator]"
 
 	inline def isInverted(id: Identity): Boolean =
-		variant.suits(id.suitIndex).suitType.inverted
+		variant.suits(id.suitIndex).inverted
 
 	inline def isInverted(order: Int): Boolean =
 		deck(order).id().exists(isInverted)
@@ -242,8 +241,7 @@ object State:
 	def apply(
 		names: Vector[String],
 		ourPlayerIndex: Int,
-		variant: Variant,
-		options: TableOptions
+		variant: Variant
 	): State =
 		val cardCount = Array.ofDim[Int](variant.suits.length * 5)
 		var playableSet = IdentitySet.empty
@@ -284,5 +282,4 @@ object State:
 			holderOf = Vector.empty,
 			heldOrders = FastBitSet.empty,
 
-			ourPlayerIndex = ourPlayerIndex,
-			options = options)
+			ourPlayerIndex = ourPlayerIndex)

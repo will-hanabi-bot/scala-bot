@@ -7,6 +7,7 @@ import scala_bot.endgame.EndgameSolver
 import scala_bot.lib.{FastBitSet, Frac}
 import scala_bot.utils._
 import scala_bot.logger.{Log, Logger, LogLevel}
+import scala_bot.endgame.findRemainingIds
 
 enum Positional:
 	case Brown, Mud, Pink, TrashPush
@@ -128,15 +129,30 @@ case class HGroup(
 						wc.connections.tail.exists(c => c.order == o && c.hidden)
 					}
 
-				val unordered1 = (state.variant.pinkish || this.level < Level.BasicCM || state.playStacks.count(_ == 0) == 1) && unknown1s.contains(o) && !next1.contains(o)
+				val possibleGDtargets = unknown1s.dropWhile(this.meta(_).status != CardStatus.GentlemansDiscard)
 
 				val ambiguous1 = unknown1s.nonEmpty && {
-					val possibleGDtargets = unknown1s.dropWhile(this.meta(_).status != CardStatus.GentlemansDiscard)
 					possibleGDtargets.length > 1 &&
 					unknown1s.length > state.playStacks.count(_ == 0) &&
 					possibleGDtargets.length < unknown1s.length &&
 					o != possibleGDtargets.head
 				}
+
+				val unordered1 =
+					unknown1s.contains(o) &&
+					!next1.contains(o) &&
+					!possibleGDtargets.headOption.contains(o) &&{
+						state.variant.pinkish ||
+						this.level < Level.BasicCM ||
+						state.playStacks.count(_ == 0) == 1 || {
+							val missing1s = state.playStacks.zipWithIndex.collect:
+								case (0, suitIndex) => Identity(suitIndex, 1)
+							.filter(visibleFind(state, player, _, symmetric = true).forall(!state.deck(_).clued))
+
+							val index1 = order1s(unknown1s).indexOf(o)
+							index1 >= missing1s.length
+						}
+					}
 
 				val potentialClandestine =
 					val dependentConns = waiting.filter(w => !w.symmetric && w.connections.exists(_.order == o))
@@ -241,8 +257,8 @@ case class HGroup(
 			state.variant.inverted &&
 			state.variant.rainbowish &&
 			clue.kind == ClueKind.Colour &&
-			state.variant.colourableSuits(clue.value).suitType.inverted &&
-			(state.variant.suits(id.suitIndex).suitType.rainbowish || (state.variant.rainbowS && state.variant.specialRank.contains(id.rank)))
+			state.variant.colourableSuits(clue.value).inverted &&
+			(state.variant.suits(id.suitIndex).rainbowish || state.variant.rankMods(id.rank).contains(VarMod.Rainbowish))
 
 		state.isBasicTrash(id) ||
 		(state.variant.pinkish && !positional.contains(Positional.Pink) && !positional.contains(Positional.TrashPush) && clue.kind == ClueKind.Rank && clue.value != id.rank) ||
@@ -426,7 +442,10 @@ case class HGroup(
 			reclue &&
 			clue.value <= hand.length &&
 			orders.contains(hand(clue.value - 1)) &&
-			List(orders.max, hand(clue.value - 1)).forall(this.knownAs(_, PINKISH))
+			List(orders.max, hand(clue.value - 1)).forall: o =>
+				this.common.thoughts(o).possible.forall: i =>
+					state.variant.suits(i.suitIndex).pinkish ||
+					state.variant.rankMods(i.rank).contains(VarMod.Pinkish)
 
 		if pinkChoiceTempo then
 			return FocusResult(hand(clue.value - 1), positional = Some(Positional.Pink))
@@ -441,7 +460,7 @@ case class HGroup(
 			if sortedBrowns.nonEmpty then
 				val focus =
 					if this.level >= Level.TempoClues then
-						sortedBrowns.find(o => !(prev.meta(o).focused && prev.common.hypoPlays.contains(o)))
+						sortedBrowns.find(o => !prev.common.hypoPlays.contains(o))
 							.getOrElse(sortedBrowns.head)
 					else
 						sortedBrowns.head
@@ -475,21 +494,23 @@ case class HGroup(
 
 			// All possible ids are rainbowish
 			this.common.thoughts(o).possible.forall: i =>
-				(variant.rainbowS && variant.specialRank.contains(i.rank)) ||
-				variant.suits(i.suitIndex).suitType.rainbowish
+				variant.rankMods(i.rank).contains(VarMod.Rainbowish) ||
+				variant.suits(i.suitIndex).rainbowish
 			&& {
 				// Rank-clued cards can't be muddy unless it's an omni card or rainbow-X
 				!state.deck(o).clues.exists(_.kind == ClueKind.Rank) ||
 				this.common.thoughts(o).possible.forall: i =>
-					val suitType = variant.suits(i.suitIndex).suitType
+					val suit = variant.suits(i.suitIndex)
 
-					(suitType.pinkish && suitType.rainbowish) ||
-					(variant.specialRank.contains(i.rank) && variant.rainbowS)
+					(suit.pinkish && suit.rainbowish) ||
+					variant.rankMods(i.rank).contains(VarMod.Rainbowish)
 			}
 		.sortBy(o => -o)
 
 		val mudClue = clue.kind == ClueKind.Colour &&
-			(state.variant.muddy || state.variant.suits.exists(s => s.suitType.pinkish && s.suitType.rainbowish) || state.variant.rainbowS) &&
+			(state.variant.muddy ||
+				state.variant.suits.exists(s => s.pinkish && s.rainbowish) ||
+				state.variant.rankMods.exists(_.contains(VarMod.Rainbowish))) &&
 			reclue &&
 			// Mud clues should only work if the leftmost (non-kt) card is muddy.
 			muddyCards.contains(orders.maxIf(o => !prev.common.orderKt(prev, o), -1))
@@ -517,7 +538,7 @@ case class HGroup(
 				sortedList.find(o => !prev.state.deck(o).clued && (prev.meta(o).status == CardStatus.None || prev.meta(o).status == CardStatus.PermissionToDiscard))
 					.orElse(sortedList.find(prev.isCM))
 					.when(_ => this.level >= Level.TempoClues):
-						_.orElse(sortedList.find(o => !(prev.meta(o).focused && prev.common.hypoPlays.contains(o))))
+						_.orElse(sortedList.find(o => !prev.common.hypoPlays.contains(o)))
 					.orElse(sortedList.headOption)
 
 			focus match
@@ -705,6 +726,38 @@ case class HGroup(
 				cms.foldLeft(this)(_.withMeta(_)(_.copy(status = CardStatus.ChopMoved)))
 
 			case _ => this
+
+	/** Returns the card most likely to be playable, breaking ties by leftmost.
+	  * If all cards are known unplayble, returns `None`.
+	  */
+	def anxietyPlay(player: Player, playerIndex: Int): Option[Int] =
+		val hand = state.hands(playerIndex)
+		val allPoss = hand.map: o =>
+			// Must include symmetric ids that they are unsure about
+			waiting.foldLeft(player.thoughts(o).possibilities): (acc, wc) =>
+				if wc.symmetric && wc.receiver == playerIndex then
+					wc.connections.find(_.order == o).fold(acc): conn =>
+						acc.union(conn.ids)
+				else
+					acc
+
+		val playableExists = allPoss.exists(_.intersect(state.playableSet).nonEmpty)
+
+		Option.when(playableExists):
+			val (_, index) = allPoss.zipWithIndex.maxBy: (poss, i) =>
+				val percent =
+					val playIds = poss.intersect(state.playableSet)
+
+					if state.variant.inverted then
+						val invertedChance = playIds.filter(state.isInverted).length.toDouble / poss.length
+						val nonInvertedChance = playIds.filter(!state.isInverted(_)).length.toDouble / poss.length
+						invertedChance.max(nonInvertedChance)
+					else
+						playIds.length.toDouble / poss.length
+				percent * 1000 - i
+
+			hand(index)
+
 object HGroup:
 	private def init(
 		tableID: Int,
@@ -861,9 +914,11 @@ object HGroup:
 			.when(_.inEarlyGame): g =>
 				// Bombing an inverted card on chop ends early game
 				val endEarlyGame = (!failed || (prev.chop(playerIndex).contains(order) && inverted)) &&
-					!state.deck(order).clued && {
+					!state.deck(order).clued &&
+					!prev.common.orderTrash(prev, order) && {
 						game.meta(order).status == CardStatus.None ||
-						game.meta(order).status == CardStatus.PermissionToDiscard
+						game.meta(order).status == CardStatus.PermissionToDiscard ||
+						game.meta(order).status == CardStatus.ChopMoved
 					}
 
 				// Write staleness if ending early game
@@ -872,7 +927,7 @@ object HGroup:
 					prev.state.canClue
 
 				// Whether cluing 1 to the discarder was blocked by this card
-				val blocked = id.exists(i => i.rank == 1 || state.variant.suits(i.suitIndex).suitType.pinkish)
+				val blocked = id.exists(i => i.rank == 1 || state.variant.suits(i.suitIndex).pinkish)
 
 				g.when(_ => writeStaleness): g =>
 					g.state.hands.zipWithIndex.foldLeft(g) { case (acc, (hand, index)) =>
@@ -888,7 +943,7 @@ object HGroup:
 
 		def interpretPlay(prev: HGroup, game: HGroup, action: PlayAction): HGroup =
 			val PlayAction(playerIndex, order, id) = action
-			val isInverted = id.exists(i => game.state.variant.suits(i.suitIndex).suitType.inverted)
+			val isInverted = id.exists(i => game.state.variant.suits(i.suitIndex).inverted)
 
 			val updatedGame = game.refreshUncertain
 
@@ -1069,7 +1124,7 @@ object HGroup:
 									as :+ (PerformAction.tryDiscard(game, chop.get), action, value)
 
 							if allActions.isEmpty then
-								val anxietyPlay = me.anxietyPlay(state, state.ourPlayerIndex)
+								val anxietyPlay = game.anxietyPlay(me, state.ourPlayerIndex)
 
 								if game.level >= Level.Stalling && anxietyPlay.isDefined then
 									Log.info("anxiety play!")
@@ -1196,7 +1251,18 @@ object HGroup:
 				val positionals = state.hands(playerIndex).filter: o =>
 					val index = state.hands(playerIndex).indexOf(o)
 
-					game.players(playerIndex).orderTrash(game, o) &&
+					val trashable = game.players(playerIndex).orderTrash(game, o) || {
+						// The player has the last 5 and can see a 4 in someone else's hand
+						state.remScore == 2 &&
+						(0 until state.variant.suits.length).exists: suitIndex =>
+							state.playStacks(suitIndex) == 3 &&
+							visibleFind(state, game.players(playerIndex), Identity(suitIndex, 4), cond = (p, _) => p != playerIndex).length == 1 &&
+							state.hands(playerIndex).exists: o2 =>
+								o2 != o &&
+								game.players(playerIndex).thoughts(o2).matches(Identity(suitIndex, 5), infer = true)
+					}
+
+					trashable &&
 					state.hands.zipWithIndex.exists: (hand, i) =>
 						i != playerIndex &&
 						hand.lift(index).exists: o2 =>
@@ -1239,6 +1305,22 @@ object HGroup:
 		override def preferEndgameDiscard(game: HGroup, playerIndex: Int): Boolean =
 			val state = game.state
 
+			def uncluable(holder: Int, order: Int) =
+				state.allValidClues(holder).forall: clue =>
+					game.determineFocus(game, Action.fromClue(game.state, clue, playerIndex)).focus != order
+
+			// We know where all the remaining useful cards are
+			if findRemainingIds(game)._1.forall((id, _) => !state.isUseful(id)) then
+				// All playable cards are unknown and blocked from being focused
+				val noCluePossible = state.playableSet.forall: id =>
+					val order = visibleFind(state, game.me, id).head
+					val holder = state.holderOf(order)
+
+					holder != playerIndex && !game.common.hypoPlays.contains(order) && uncluable(state.holderOf(order), order)
+
+				if noCluePossible then
+					return true
+
 			if state.remScore > 2 then
 				return false
 
@@ -1258,8 +1340,7 @@ object HGroup:
 
 			// Prefer discarding when no clue can focus the remaining card, or there is no remaining card visible.
 			remaining.forall: (holder, order) =>
-				!state.allValidClues(holder).exists: clue =>
-					game.determineFocus(game, Action.fromClue(game.state, clue, playerIndex)).focus == order
+				uncluable(holder, order)
 
 		override def injectReplay(orig: HGroup, hypo: HGroup): HGroup =
 			hypo.copy(
