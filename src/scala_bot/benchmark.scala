@@ -27,17 +27,16 @@ def benchmark(args: String*) =
 
 	Logger.setLevel(LogLevel.Off)
 	Variant.init()
-	val variant = Variant.getVariant(variantName)
+	val variant = Variant.getVariantByName(variantName)
 	val playerNames = NAMES.take(numPlayers)
 	val deck = variant.allIds.flatMap(id => Vector.fill(variant.cardCount(id))(id))
-	val tableOpts = TableOptions(variant.id)
 
 	val gameData =
 		for
 			seed <- seed until (seed + numGames)
 			rng = Random(seed)
 			shuffledDeck = rng.shuffle(deck).toVector
-			states = (0 until numPlayers).map(State(playerNames, _, variant, tableOpts))
+			states = (0 until numPlayers).map(State(playerNames, _, variant))
 		yield
 			(states, shuffledDeck)
 

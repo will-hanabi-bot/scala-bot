@@ -115,7 +115,9 @@ def findKnownConn(ctx: ClueContext, id: Identity, finalId: Identity, ignore: Fas
 						state.isPlayable(i) ||
 						(state.playStacks(i.suitIndex) + 1 until i.rank).forall: rank =>
 							val id = Identity(i.suitIndex, rank)
-							common.hypoPlays.exists(state.deck(_).matches(id))
+							common.hypoPlays.exists: o =>
+								game.common.thoughts(o).matches(id, infer = true) &&
+								state.deck(o).matches(id, assume = true)
 				}
 			}
 		} &&
@@ -212,14 +214,17 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 		(state.deck(ctx.focusResult.focus).id().contains(id) || cluedDupe)
 
 	def tryPrompt(order: Int) =
-		opts.findOwn.fold(state.deck(order).id()) { own =>
+		val knownId = opts.findOwn.fold(state.deck(order).id()) { own =>
 			val thought = game.players(own).thoughts(order)
 			thought.id(infer = !thought.reset)
-		} match
+		}.orElse(Option.when(game.future(order).length == 1)(game.future(order).head))
+
+		knownId match
 			case None =>
 				val validOwn = !ownDupe && opts.findOwn.exists: own =>
 					val thought = game.players(own).thoughts(order)
-					(if thought.reset then thought.possible else thought.possibilities).contains(id)
+					(if thought.reset then thought.possible else thought.possibilities).contains(id) &&
+					game.future(order).contains(id)
 
 				Option.when(validOwn)(PromptConn(reacting, order, id))
 
@@ -227,7 +232,7 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 				if promptId == id then
 					Option.when(!ownDupe)(PromptConn(reacting, order, id))
 
-				else if !opts.noDefer && level >= Level.IntermediateFinesses && state.isPlayable(promptId) then
+				else if !opts.noDefer && level >= Level.IntermediateFinesses && state.isPlayable(promptId) && state.isInverted(promptId) == state.isInverted(id) then
 					if game.common.orderPlayable(game, order, excludeTrash = true) then
 						Some(PlayableConn(reacting, order, promptId, hidden = true))
 					else
@@ -249,15 +254,16 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 		overrideLayer = opts.insertingInto.exists(_.exists(prev.state.hands(reacting).contains))
 	)
 
-	if prompt.exists(!rainbowMismatch(prev, game, action, id, _)) then
+	if !opts.forTrashFinesse && prompt.exists(!rainbowMismatch(prev, game, action, id, _)) then
 		return tryPrompt(prompt.get)
 
 	// Try prompting a wrongly-ranked pink card
 	val tryPinkPrompt = state.variant.pinkish &&
+		!opts.forTrashFinesse &&
 		potentialFinesse.forall: f =>
 			if level < Level.Bluffs then
 				!game.common.thoughts(f).possible.intersect(state.playableSet).exists: i =>
-					state.variant.suits(i.suitIndex).suitType.pinkish
+					state.variant.suits(i.suitIndex).pinkish
 			else
 				game.common.thoughts(f).possible.intersect(state.playableSet).isEmpty
 
@@ -444,7 +450,7 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 				Some(FinesseConn(reacting, finesse.get, List(id), fKind = if possiblyBluff then FinesseKind.Bluff else FinesseKind.True))
 
 		case Some(finesseId) =>
-			if Vector(CardStatus.GentlemansDiscard, CardStatus.Sarcastic).contains(game.meta(finesse.get).status) && state.isPlayable(finesseId) && !state.isInverted(finesseId) && !state.isInverted(id) then
+			if Vector(CardStatus.GentlemansDiscard, CardStatus.Sarcastic).contains(game.meta(finesse.get).status) && state.isPlayable(finesseId) && state.isInverted(finesseId) == state.isInverted(id) then
 				Option.when(!opts.noDefer)(PlayableConn(reacting, finesse.get, finesseId, hidden = true))
 			else
 				val possiblyBluff = !opts.assumeTruth &&
@@ -453,7 +459,7 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 				if opts.findOwn.exists(i => i != state.ourPlayerIndex && game.players(i).thoughts(finesse.get).possible.contains(id)) then
 					Some(FinesseConn(reacting, finesse.get, List(id), fKind = if possiblyBluff then FinesseKind.Bluff else FinesseKind.True))
 
-				else if !opts.noLayer && !opts.noDefer && level >= Level.IntermediateFinesses && state.isPlayable(finesseId) && !state.isInverted(finesseId) && !state.isInverted(id) then
+				else if !opts.noLayer && !opts.noDefer && level >= Level.IntermediateFinesses && state.isPlayable(finesseId) && state.isInverted(finesseId) == state.isInverted(id) then
 					if game.meta(finesse.get).status == CardStatus.Finessed && game.isDefinite(finesse.get) then
 						Some(PlayableConn(reacting, finesse.get, finesseId, hidden = true))
 					else
@@ -697,7 +703,7 @@ def connect(ctx: ClueContext, id: Identity, looksDirect: Boolean, thinksStall: F
 	)
 
 	loop(game, state.playStacks(id.suitIndex) + 1, Nil, initialConnCtx, initialOpts).flatMap:
-		case (Left(conns), bluffed) =>
+		case (Left(_), bluffed) =>
 			val truthConns =
 				if game.level >= Level.Bluffs && !assumeTruth && bluffed then
 					Log.highlight(Console.MAGENTA, "bluff connection failed, retrying true finesse")
@@ -707,9 +713,11 @@ def connect(ctx: ClueContext, id: Identity, looksDirect: Boolean, thinksStall: F
 
 			if truthConns.nonEmpty then
 				truthConns
-			else if conns.existsM { case _: KnownConn => true } then
-				val newIgnore = ignore.incl(conns.collectFirst { case c: KnownConn => c.order }.get)
-				connect(ctx, id, looksDirect, thinksStall, ignoreKnown = newIgnore, findOwn = findOwn, assumeTruth = assumeTruth, preferOwn = preferOwn, forTrashFinesse = forTrashFinesse)
+			// NOTE: This appears to be a bad dupe tech inclusion, see test "doesn't give a bad duplicitous blind-play".
+			// else if conns.existsM { case _: KnownConn => true } then
+			// 	val newIgnore = ignore.incl(conns.collectFirst { case c: KnownConn => c.order }.get)
+			// 	Log.info(s"trying again without ${newIgnore.fmt}")
+			// 	connect(ctx, id, looksDirect, thinksStall, ignoreKnown = newIgnore, findOwn = findOwn, assumeTruth = assumeTruth, preferOwn = preferOwn, forTrashFinesse = forTrashFinesse)
 			else
 				List.empty
 
@@ -727,7 +735,7 @@ def connect(ctx: ClueContext, id: Identity, looksDirect: Boolean, thinksStall: F
 			val finalizedConns = finalizeConns(conns, givenByUs = giver == state.ourPlayerIndex)
 
 			Log.info(s"found connections: ${state.logConns(finalizedConns, id)}${if symmetric then " (symmetric)" else ""}${if preferOwn then " (ambiguous)" else ""}")
-			Some(FocusPossibility(IdentitySet.single(id), finalizedConns, ClueInterp.Play, symmetric, ambiguous = preferOwn))
+			Some(RegularFP(id, finalizedConns, symmetric, ambiguous = preferOwn))
 
 def hasSymmetricConn(game: HGroup, conns: Seq[Connection]): Boolean =
 	val state = game.state
@@ -791,7 +799,7 @@ def explainedByOwnHand(game: HGroup, action: ClueAction, focus: Int, ids: Identi
 def findTrashFinesses(ctx: ClueContext, connections: List[Connection], ambiguous: Boolean = false): List[FocusPossibility] =
 	val ClueContext(prev, game, action, _) = ctx
 	val (common, state) = (game.common, game.state)
-	val ClueAction(giver, receiver, _, _) = action
+	val ClueAction(giver, receiver, orders, _) = action
 	val focus = ctx.focusResult.focus
 	val focusThoughts = common.thoughts(focus)
 
@@ -881,12 +889,12 @@ def findTrashFinesses(ctx: ClueContext, connections: List[Connection], ambiguous
 	val symmetric = !state.deck(focus).id().forall(possibleTrash.contains) || hasSymmetricConn(game, tfConnections)
 
 	Log.info(s"found possible trash finesse: ${state.logConns(tfConnections)} -> [${possibleTrash.fmt(state)}]${if symmetric then " (symmetric)" else ""}${if ambiguous then " (ambiguous)" else ""}")
-	List(FocusPossibility(possibleTrash, tfConnections, ClueInterp.Play, symmetric = symmetric, ambiguous = ambiguous, trashFinesse = true, needsBlindPlay = !validReverse))
+	List(TrashFinesseFP(possibleTrash, tfConnections, orders.filter(!prev.state.deck(_).clued), symmetric = symmetric, ambiguous = ambiguous, needsBlindPlay = !validReverse))
 
 def connectTrashFinesses(ctx: ClueContext, looksDirect: Boolean, thinksStall: FastBitSet, savePoss: Seq[FocusPossibility] = Nil, findOwn: Option[Int] = None, preferOwn: Boolean = false): List[FocusPossibility] =
 	val ClueContext(prev, game, action, _) = ctx
 	val (common, state) = (game.common, game.state)
-	val ClueAction(giver, receiver, _, clue) = action
+	val ClueAction(giver, receiver, orders, clue) = action
 	val FocusResult(focus, _, positional) = ctx.focusResult
 
 	if game.level < Level.TrashMoves ||
@@ -934,7 +942,7 @@ def connectTrashFinesses(ctx: ClueContext, looksDirect: Boolean, thinksStall: Fa
 					val trashIds = common.thoughts(focus).possible.intersect(state.trashSet)
 					if bluffableIds.nonEmpty then
 						val conn = FinesseConn(state.ourPlayerIndex, ownFinesse, bluffableIds.toList, FinesseKind.Bluff)
-						List(FocusPossibility(trashIds, List(conn), ClueInterp.Play, trashFinesse = true, needsBlindPlay = true))
+						List(TrashFinesseFP(trashIds, List(conn), orders.filter(!prev.state.deck(_).clued), needsBlindPlay = true))
 					else
 						Nil
 				else

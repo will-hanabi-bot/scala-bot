@@ -77,7 +77,7 @@ extension[G <: Game](game: G)
 		val state = game.state
 		val DrawAction(playerIndex, order, id) = action
 
-		if state.hands(playerIndex).length == HAND_SIZE(state.numPlayers) && !(state.options.deckPlays && order == state.cardCount.sum - 1) then
+		if state.hands(playerIndex).length == HAND_SIZE(state.numPlayers) && !(state.variant.deckPlays && order == state.cardCount.sum - 1) then
 			throw new Exception(s"${state.names(playerIndex)} already has a full hand!")
 
 		id.foreach: i =>
@@ -97,7 +97,7 @@ extension[G <: Game](game: G)
 				throw new IllegalArgumentException(s"Only have ${deckIds.length} deck ids, but drew card with order $order! ${g.state.hands}")
 
 		.tap: g =>
-			if !state.options.deckPlays then
+			if !state.variant.deckPlays then
 				assert(g.state.deck.length == order, s"Deck length ${g.state.deck.length} doesn't match drawn order $order!s")
 				assert(g.state.deck.length == g.state.nextCardOrder, "deck length doesn't match next order")
 			assert(g.common.thoughts.length == g.players(0).thoughts.length, "common thoughts length differs from player 0's thoughts")
@@ -142,7 +142,7 @@ extension[G <: Game](game: G)
 				heldOrders = s.heldOrders.excl(order),
 				endgameTurns = s.endgameTurns.map(_ - 1)
 			)
-		.when(_ => game.state.options.deckPlays && order == game.state.cardCount.sum - 1 && game.state.deck.length == order): g =>
+		.when(_ => game.state.variant.deckPlays && order == game.state.cardCount.sum - 1 && game.state.deck.length == order): g =>
 			g.withState: s =>
 				s.copy(
 					deck = s.deck :+ Card(id, order, s.turnCount),
@@ -245,7 +245,7 @@ extension[G <: Game](game: G)
 
 						val newInferred =
 							thought.inferred.intersect(t.possible)
-								.whenEmpty(newInfoLock.mapO(_.intersect(t.possible)).getOrElse(t.possible))
+								.whenEmpty(newInfoLock.mapO(_.intersect(thought.possible)).getOrElse(thought.possible))
 
 						acc.updated(order, t.copy(
 							possible = thought.possible.intersect(t.possible),

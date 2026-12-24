@@ -14,7 +14,7 @@ trait ClueLike:
 
 	def fmt(state: State, receiver: Int) =
 		val clueValue = kind match
-			case ClueKind.Colour => state.variant.suits(value).name.toLowerCase
+			case ClueKind.Colour => Variant.stripName(state.variant.suits(value).name).toLowerCase
 			case ClueKind.Rank => value.toString
 		s"($clueValue to ${state.names(receiver)})"
 

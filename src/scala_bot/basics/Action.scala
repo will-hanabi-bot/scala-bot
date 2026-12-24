@@ -34,7 +34,7 @@ object TurnAction:
 
 /** @param giver The index of the player who gave this clue.
   * @param receiver The index of the player who received this clue.
-  * @param list The orders touched by the clue.
+  * @param orders The orders touched by the clue.
   * @param clue The clue kind and value.
   */
 case class ClueAction(
@@ -45,7 +45,7 @@ case class ClueAction(
 ) extends Action:
 	def fmt(state: State) =
 		val value = clue.kind match
-			case ClueKind.Colour => state.variant.colourableSuits(clue.value).name.toLowerCase()
+			case ClueKind.Colour => Variant.stripName(state.variant.colourableSuits(clue.value).name).toLowerCase()
 			case ClueKind.Rank => clue.value.toString
 		s"${state.names(giver)} clues $value to ${state.names(receiver)}"
 

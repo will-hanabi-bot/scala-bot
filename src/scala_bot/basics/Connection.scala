@@ -118,26 +118,65 @@ case class PositionalConn(
   * @define symmetricDesc Whether this is something the clue receiver must entertain, but is actually false.
   * @define ambiguousDesc Whether this involves us when we see another possibility not involving us.
   */
-case class FocusPossibility(
-	ids: IdentitySet,
-	connections: List[Connection],
-	interp: Interp,
+sealed trait FocusPossibility:
+	def ids: IdentitySet
+	def connections: List[Connection]
 	/** $symmetricDesc */
-	symmetric: Boolean = false,
+	def symmetric: Boolean
 	/** $ambiguousDesc */
-	ambiguous: Boolean = false,
+	def ambiguous: Boolean
 	/** Whether this is a save clue. */
-	save: Boolean = false,
-	/** Whether this requires extra plays from us (revealing a different suit than we expected). */
-	complicated: Boolean = false,
-	/** Whether this is a Trash Finesse or Trash Bluff. */
-	trashFinesse: Boolean = false,
-	/** Whether the target needs to see the blind play to know their card is trash. */
-	needsBlindPlay: Boolean = false
-):
+	def save: Boolean = false
+
 	/** Returns true if the first connection is a bluff. */
 	def isBluff =
 		connections.headOption.exists(_.isBluff)
+
+	def toWC(giver: Int, receiver: Int, turn: Int, focus: Int, ambiguousSelf: Boolean = false): WaitingConnection = this match
+		case f: RegularFP =>
+			RegularWC(connections, giver, receiver, turn, focus, f.id, f.symmetric, ambiguousSelf = ambiguousSelf || f.complicated)
+		case f: TrashFinesseFP =>
+			TrashFinesseWC(connections, giver, receiver, turn, focus, f.ids, f.newlyTouched, f.symmetric, ambiguousSelf = ambiguousSelf, needsBlindPlay = f.needsBlindPlay)
+		case _: SaveFP =>
+			throw new Error("cannot convert save focus poss to waiting connection!")
+
+	def withAmbiguous(ambiguous: Boolean) = this match
+		case f: RegularFP      => f.copy(ambiguous = ambiguous)
+		case f: SaveFP         => f
+		case f: TrashFinesseFP => f.copy(ambiguous = ambiguous)
+
+	def isBlindTrashFinesse = this.matchesP:
+		case w: TrashFinesseFP => w.needsBlindPlay
+
+case class RegularFP(
+	id: Identity,
+	connections: List[Connection],
+	symmetric: Boolean = false,
+	ambiguous: Boolean = false,
+	/** Whether this requires extra plays from us (revealing a different suit than we expected). */
+	complicated: Boolean = false
+) extends FocusPossibility:
+	def ids = IdentitySet.single(id)
+
+case class SaveFP(
+	id: Identity
+) extends FocusPossibility:
+	def ids = IdentitySet.single(id)
+	def connections = Nil
+	def symmetric = false
+	def ambiguous = false
+	override def save = true
+
+case class TrashFinesseFP(
+	ids: IdentitySet,
+	connections: List[Connection],
+	/** The orders newly touched by the clue and thus marked trash. */
+	newlyTouched: Seq[Int],
+	symmetric: Boolean = false,
+	ambiguous: Boolean = false,
+	/** Whether the target needs to see the blind play to know their card is trash. */
+	needsBlindPlay: Boolean = false
+) extends FocusPossibility
 
 /** A potential set of connections that needs more information before its truthiness can be determined.
   * @param connections   The involved connections if true.
@@ -145,34 +184,20 @@ case class FocusPossibility(
   * @param receiver      The index of the player who received the clue.
   * @param turn          The turn the clue was given.
   * @param focus         The order of the card focused.
-  * @param inference     The identity of the focused card if true.
-  * @param ambiguousPassback Whether this involved an *Ambiguous Passback*.
-  * @param selfPassback  Whether this involved a *Self-Passback* (where the receiver has a self-connection but hesitated for someone else).
+  * @param inferences    The identities of the focused card if true.
   * @param symmetric     $symmetricDesc
   * @param ambiguousSelf $ambiguousDesc
   */
-case class WaitingConnection(
-	connections: List[Connection],
-	giver: Int,
-	receiver: Int,
-	turn: Int,
-	/** The order of the card focused. */
-	focus: Int,
-	/** The identities of the focused card if true. */
-	inferences: IdentitySet,
-	/** Whether this involved an *Ambiguous Passback*. */
-	ambiguousPassback: Boolean = false,
-	/** Whether this involved a *Self-Passback* (where the receiver has a self-connection but hesitated for someone else). */
-	selfPassback: Boolean = false,
-	/** $symmetricDesc */
-	symmetric: Boolean = false,
-	/** $ambiguousDesc */
-	ambiguousSelf: Boolean = false,
-	/** Whether this is a Trash Finesse or Trash Bluff. */
-	trashFinesse: Boolean = false,
-	/** Whether the target needs to see the blind play to know their card is trash. */
-	needsBlindPlay: Boolean = false
-):
+sealed trait WaitingConnection:
+	def connections: List[Connection]
+	def giver: Int
+	def receiver: Int
+	def turn: Int
+	def focus: Int
+	def inferences: IdentitySet
+	def symmetric: Boolean
+	def ambiguousSelf: Boolean
+
 	/** Returns the index of the next connection that still exists. */
 	def getNextIndex(state: State) =
 		val index = connections.indexWhere: conn =>
@@ -182,3 +207,54 @@ case class WaitingConnection(
 
 	/** The upcoming connection. */
 	inline def currConn = connections.head
+
+	def withConnections(newConns: List[Connection]) = this match
+		case w: RegularWC => w.copy(connections = newConns)
+		case w: PositionalWC => w.copy(connections = newConns)
+		case w: TrashFinesseWC => w.copy(connections = newConns)
+
+	def isBlindTrashFinesse = this.matchesP:
+		case w: TrashFinesseWC => w.needsBlindPlay
+
+case class RegularWC(
+	connections: List[Connection],
+	giver: Int,
+	receiver: Int,
+	turn: Int,
+	focus: Int,
+	inference: Identity,
+	symmetric: Boolean = false,
+	ambiguousSelf: Boolean = false,
+	/** Whether this involved an *Ambiguous Passback*. */
+	ambiguousPassback: Boolean = false,
+	/** Whether this involved a *Self-Passback* (where the receiver has a self-connection but hesitated for someone else). */
+	selfPassback: Boolean = false
+) extends WaitingConnection:
+	def inferences = IdentitySet.single(inference)
+
+case class PositionalWC(
+	connections: List[Connection],
+	giver: Int,
+	receiver: Int,
+	turn: Int,
+	focus: Int,
+	inference: Identity
+) extends WaitingConnection:
+	def inferences = IdentitySet.single(inference)
+	def symmetric = false
+	def ambiguousSelf = false
+
+case class TrashFinesseWC(
+	connections: List[Connection],
+	giver: Int,
+	receiver: Int,
+	turn: Int,
+	focus: Int,
+	inferences: IdentitySet,
+	/** The orders newly touched by the clue and thus marked trash. */
+	newlyTouched: Seq[Int],
+	symmetric: Boolean = false,
+	ambiguousSelf: Boolean = false,
+	/** Whether the target needs to see the blind play to know their card is trash. */
+	needsBlindPlay: Boolean = false
+) extends WaitingConnection
