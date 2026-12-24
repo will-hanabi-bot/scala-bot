@@ -110,7 +110,9 @@ trait Game:
 	/** Whether the convention set observes Good Touch Principle. */
 	def goodTouch: Boolean
 
-	def inEndgame: Boolean = state.pace < state.numPlayers
+	def inEndgamePace: Boolean = state.pace < state.numPlayers
+
+	def inEndgameState: Boolean = inEndgamePace || state.remScore < state.variant.suits.length
 
 	/** An extra filter function before returning from [[Player.thinksPlayables]]
 	  * (e.g. 1's to be played in a conventionally-specific order).
@@ -285,6 +287,7 @@ extension[G <: Game](game: G)
 		status == CardStatus.CalledToPlay ||
 		status == CardStatus.DragToPlay ||
 		status == CardStatus.GentlemansDiscard ||
+		status == CardStatus.Sarcastic ||
 		status == CardStatus.Finessed
 
 	/** Returns whether a card is playing without being clued (excludes gd). */
@@ -531,7 +534,7 @@ extension[G <: Game](game: G)
 							if suggestedPerform != PerformAction.fromAction(action) then
 								val suggestedAction = suggestedPerform.toAction(g.state, g.state.currentPlayerIndex, deck = Some(game.state.deck.map(_.id().get)))
 
-								if !g.inEndgame then
+								if !g.inEndgamePace then
 									val suggestedValue = ops.evalAction(g, suggestedAction)
 									val actualValue = ops.evalAction(g, action)
 									val diff = suggestedValue - actualValue

@@ -58,7 +58,7 @@ def findRemainingIds(game: Game) =
 
 	val remainingIds = (
 		for
-			id <- state.variant.allIds
+			id <- state.allIds
 			missing = state.cardCount(id.toOrd) - state.baseCount(id.toOrd) - seenIds.getOrElse(id, 0)
 				if missing > 0
 		yield

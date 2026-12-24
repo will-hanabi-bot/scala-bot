@@ -4,16 +4,14 @@ import scala_bot.basics._
 import scala_bot.utils._
 import scala_bot.logger.Log
 
-def trashClueUsefulIds(prev: HGroup, game: HGroup, action: ClueAction, focus: Int): IdentitySet =
+def isTrashClue(prev: HGroup, game: HGroup, action: ClueAction, focus: Int): Boolean =
 	val (common, state) = (game.common, game.state)
-	val ClueAction(_, _, orders, clue) = action
+	val ClueAction(giver, receiver, orders, clue) = action
 	val thought = common.thoughts(focus)
 
-	val promisedIds = thought.possible.filter: id =>
+	val usefulIds = thought.possible.filter: id =>
 		state.variant.idTouched(id, clue) &&
-		(clue.kind != ClueKind.Rank || state.variant.rankMods.exists(_.contains(VarMod.Deceptive)) || id.rank == clue.value)
-
-	promisedIds.filter: id =>
+		(clue.kind != ClueKind.Rank || state.variant.rankMods.exists(_.contains(VarMod.Deceptive)) || id.rank == clue.value) &&
 		!(
 			state.isBasicTrash(id) ||
 			visibleFind(state, common, id, excludeOrder = focus).nonEmpty ||
@@ -22,11 +20,6 @@ def trashClueUsefulIds(prev: HGroup, game: HGroup, action: ClueAction, focus: In
 			// Only touching 1 new card and stale
 			(game.level >= Level.Context && orders.count(!prev.state.deck(_).clued) == 1 && game.meta(focus).staleIds.contains(id))
 		)
-
-def isTrashClue(prev: HGroup, game: HGroup, action: ClueAction, focus: Int): Boolean =
-	val state = game.state
-	val ClueAction(giver, receiver, _, _) = action
-	val usefulIds = trashClueUsefulIds(prev, game, action, focus)
 
 	if usefulIds.isEmpty then
 		!prev.common.orderKp(game, focus)
@@ -158,7 +151,7 @@ def interpret5cm(ctx: ClueContext, log: Boolean = true): Result5cm =
 	val chop = prev.chop(receiver)
 
 	val not5cm =
-		game.inEndgame ||
+		game.inEndgamePace ||
 		clue != BaseClue(ClueKind.Rank, 5) ||
 		prev.state.deck(focus).clued ||
 		(game.inEarlyGame && game.level < Level.Stalling) ||
@@ -268,7 +261,7 @@ def interpretTccm(ctx: ClueContext): Option[List[Int]] =
 	val ClueAction(_, receiver, orders, clue) = action
 	val FocusResult(focus, _, positional) = ctx.focusResult
 
-	if game.inEndgame then
+	if game.inEndgamePace then
 		Log.info("in endgame, not tccm")
 		return None
 

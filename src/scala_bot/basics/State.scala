@@ -19,7 +19,6 @@ case class State(
 	baseCount: Vector[Int],
 
 	variant: Variant,
-	allIds: IdentitySet,
 	playableSet: IdentitySet,
 	criticalSet: IdentitySet,
 	trashSet: IdentitySet,
@@ -36,6 +35,8 @@ case class State(
 	actionList: Vector[List[Action]] = Vector(),
 	currentPlayerIndex: Int = 0
 ):
+	inline def allIds = variant.allIds
+
 	def withDiscard(id: Identity, order: Int) =
 		val Identity(suitIndex, rank) = id
 		val ord = id.toOrd
@@ -270,7 +271,6 @@ object State:
 			baseCount = Vector.fill(variant.suits.length * 5)(0),
 
 			variant = variant,
-			allIds = IdentitySet.from(variant.allIds),
 			playableSet = playableSet,
 			criticalSet = criticalSet,
 			trashSet = IdentitySet.empty,

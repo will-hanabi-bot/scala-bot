@@ -23,7 +23,7 @@ def getResult(game: RefSieve, hypo: RefSieve, action: ClueAction): Double =
 
 	val badPlayable = newPlayables.find: o =>
 		!state.isInverted(o) &&
-		!(hypo.me.hypoPlays.contains(o) || (game.inEndgame && state.deck(o).id().exists(state.isPlayable)))
+		!(hypo.me.hypoPlays.contains(o) || (game.inEndgamePace && state.deck(o).id().exists(state.isPlayable)))
 
 	badPlayable match
 		case Some(badPlay) =>
@@ -32,7 +32,7 @@ def getResult(game: RefSieve, hypo: RefSieve, action: ClueAction): Double =
 		case None => ()
 
 	hypo.lastMove match
-		case Some(ClueInterp.Play) if playables.isEmpty && !game.inEndgame =>
+		case Some(ClueInterp.Play) if playables.isEmpty && !game.inEndgamePace =>
 			Log.warn(s"clue ${clue.fmt(state, receiver)} looks like ref play but gets no playables!")
 			-100
 		case Some(ClueInterp.Reveal) if playables.isEmpty && trash.nonEmpty && trash.forall(state.deck(_).clued) =>
@@ -74,9 +74,9 @@ def getResult(game: RefSieve, hypo: RefSieve, action: ClueAction): Double =
 			val value = goodTouch +
 				-2.0 * dupedPlayables +
 				0.2 * untouchedPlays +
-				(if game.inEndgame then 0.01 else 0.1) * revealedTrash +
-				(if game.inEndgame then 0.2 else 0.1) * fill.length +
-				(if game.inEndgame then 0.1 else 0.05) * elim.length +
+				(if game.inEndgameState then 0.01 else 0.1) * revealedTrash +
+				(if game.inEndgameState then 0.2 else 0.1) * fill.length +
+				(if game.inEndgameState then 0.1 else 0.05) * elim.length +
 				-0.1 * badTouch.size +
 				lockedTouch
 
@@ -222,7 +222,7 @@ def _evalAction(game: RefSieve, action: Action): Double =
 				(ClueInterp.Mistake, -100.0)
 			else
 				val mult = if !game.me.thinksPlayables(game, state.ourPlayerIndex).isEmpty then
-					if game.inEndgame then 0.1 else 0.25
+					if game.inEndgamePace then 0.1 else 0.25
 				else
 					0.5
 
@@ -369,7 +369,7 @@ def evalGame(orig: RefSieve, game: RefSieve): Double =
 								-(5 - state.playableAway(id)) * 0.5
 				case _ => 0
 
-	val bdrVal = 2.5 * state.variant.allIds.summing: id =>
+	val bdrVal = 2.5 * state.allIds.summing: id =>
 		val prevDiscarded = orig.state.discardStacks(id.suitIndex)(id.rank - 1)
 		val discarded = state.discardStacks(id.suitIndex)(id.rank - 1).filterNot(prevDiscarded.contains)
 

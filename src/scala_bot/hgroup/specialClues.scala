@@ -211,7 +211,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 		interpretTcm(ctx) match
 			case None => ()
 			case Some(tcm) =>
-				if game.inEndgame then
+				if game.inEndgamePace then
 					return USELESS
 				else
 					return SpecialClue:
@@ -344,7 +344,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 		Log.warn("nonsensical burn on gd!")
 		return USELESS
 
-	if game.level <= Level.TrashMoves && chop && game.common.orderKt(game, focus) then
+	if game.level < Level.TrashMoves && chop && game.common.orderKt(game, focus) then
 		Log.warn("out-of-level trash push! interpreting burn")
 		return USELESS
 

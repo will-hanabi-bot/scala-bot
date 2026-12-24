@@ -298,7 +298,7 @@ object RefSieve:
 			val prevLoaded = prev.common.thinksLoaded(prev, receiver)
 			val stalling = prev.common.thinksLocked(prev, giver) || prev.state.clueTokens == 8
 
-			val noInfo = state.numPlayers == 2 && !stalling && !game.inEndgame && orders.forall: o =>
+			val noInfo = state.numPlayers == 2 && !stalling && !game.inEndgamePace && orders.forall: o =>
 				prev.common.thoughts(o).possible == game.common.thoughts(o).possible
 
 			if noInfo then

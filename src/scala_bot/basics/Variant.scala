@@ -75,7 +75,7 @@ case class Variant(
 
 	val colourableSuits = suits.filterNot(suit => NO_COLOUR.matches(suit.name))
 
-	val allIds =
+	val allIds = IdentitySet.from:
 		for
 			suitIndex <- 0 until suits.length
 			rank      <- 1 to 5

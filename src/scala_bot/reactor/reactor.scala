@@ -82,7 +82,7 @@ case class Reactor(
 		val infoLock = this.me.thoughts(order).infoLock
 		!infoLock.isDefined || infoLock.get.contains(id)
 
-	override inline def inEndgame: Boolean =
+	override inline def inEndgamePace: Boolean =
 		state.pace < state.numPlayers - 1
 
 	def chop(playerIndex: Int) =
@@ -245,7 +245,7 @@ object Reactor:
 							else
 								interpretStable(prev, g, action, stall = false)
 
-						case None if prev.common.obviousLocked(prev, giver) || game.inEndgame || (prev.state.clueTokens == 8 && prev.common.obviousPlayables(game, giver).isEmpty) =>
+						case None if prev.common.obviousLocked(prev, giver) || game.inEndgamePace || (prev.state.clueTokens == 8 && prev.common.obviousPlayables(game, giver).isEmpty) =>
 							interpretStable(prev, g, action, stall = true)
 
 						case None =>

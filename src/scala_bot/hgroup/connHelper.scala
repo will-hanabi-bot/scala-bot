@@ -381,7 +381,7 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 	val trueFp = simplestFps.find(fp => state.deck(focus).id().exists(fp.ids.contains))
 
 	lazy val stompedWc = game.waiting.exists: wc =>
-		(!game.inEndgame || wc.isBlindTrashFinesse) &&
+		(!game.inEndgamePace || wc.isBlindTrashFinesse) &&
 		!wc.symmetric && !wc.ambiguousSelf &&
 		wc.connections.exists: conn =>
 			conn.order == focus ||

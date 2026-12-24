@@ -857,11 +857,11 @@ def findTrashFinesses(ctx: ClueContext, connections: List[Connection], ambiguous
 		cardMatchesLastPlay || maybeInOurHand
 	}
 
-	// Can only reverse trash finesse before end game.
-	if !noConnectingPlay && (game.inEndgame || !validReverse) then
+	// Can only reverse trash finesse before endgame.
+	if !noConnectingPlay && (game.inEndgamePace || !validReverse) then
 		return Nil
 
-	val possibleTrash = trashWithReverse(if !game.inEndgame && validReverse then tfConnections.drop(beforeCount) else Nil)
+	val possibleTrash = trashWithReverse(if !game.inEndgamePace && validReverse then tfConnections.drop(beforeCount) else Nil)
 	if possibleTrash.isEmpty then
 		return Nil
 

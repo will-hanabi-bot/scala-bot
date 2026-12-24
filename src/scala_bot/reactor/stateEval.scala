@@ -21,7 +21,7 @@ def getResult(game: Reactor, hypo: Reactor, action: ClueAction): Double =
 		(hypo.gainedStatus(game, o, CardStatus.CalledToDiscard) && state.isInverted(o))
 
 	val badPlayable = newPlayables.find(o =>
-		!(hypo.me.hypoPlays.contains(o) || (game.inEndgame && state.deck(o).id().exists(state.isPlayable))))
+		!(hypo.me.hypoPlays.contains(o) || (game.inEndgamePace && state.deck(o).id().exists(state.isPlayable))))
 
 	badPlayable match
 		case Some(badPlay) =>
@@ -29,7 +29,7 @@ def getResult(game: Reactor, hypo: Reactor, action: ClueAction): Double =
 			-100
 		case None =>
 			hypo.lastMove match
-				case Some(ClueInterp.Play) if playables.isEmpty && !game.inEndgame =>
+				case Some(ClueInterp.Play) if playables.isEmpty && !game.inEndgamePace =>
 					Log.warn(s"clue ${clue.fmt(state, receiver)} looks like ref play but gets no playables!")
 					-100
 				case Some(ClueInterp.Reveal) if playables.isEmpty && trash.nonEmpty && trash.forall(state.deck(_).clued) =>
@@ -62,14 +62,14 @@ def getResult(game: Reactor, hypo: Reactor, action: ClueAction): Double =
 					val value = goodTouch +
 						(playables.length - 2.0 * dupeCount) +
 						0.2 * untouchedPlays +
-						(if game.inEndgame then 0.01 else 0.05) * revealedTrash +
-						(if game.inEndgame then 0.1 else 0.05) * fill.length +
-						(if game.inEndgame then 0.05 else 0.02) * elim.length +
+						(if game.inEndgameState then 0.01 else 0.05) * revealedTrash +
+						(if game.inEndgameState then 0.1 else 0.05) * fill.length +
+						(if game.inEndgameState then 0.05 else 0.02) * elim.length +
 						-0.1 * badTouch.size
 
 					hypo.lastMove match
 						case Some(ClueInterp.Mistake) => value - 10
-						case Some(ClueInterp.Fix) if !game.inEndgame => value + 1
+						case Some(ClueInterp.Fix) if !game.inEndgameState => value + 1
 						// case Some(ClueInterp.Reactive) => value + 1
 						case _ => value
 
@@ -81,7 +81,7 @@ def _forceClue(orig: Reactor, game: Reactor, offset: Int): Double =
 	// They can always give an equal or better clue than what we can see
 	if bob == state.ourPlayerIndex then
 		val nextGame = game.withState(s => s.copy(clueTokens = s.clueTokens - 1))
-		advance(orig, nextGame, offset + 1) + (if game.inEndgame then 0.5 else 1.5)
+		advance(orig, nextGame, offset + 1) + (if game.inEndgamePace then 0.5 else 1.5)
 	else
 		forceClue(game, giver, advance(orig, _, offset + 1), offset, only = Some(bob)) match
 			case ForceClueResult.BestClue(value, action, hypo) => value + 0.5
@@ -220,7 +220,7 @@ def _evalAction(game: Reactor, action: Action): Double =
 		val trash = game.me.orderKt(game, order) || game.meta(order).status == CardStatus.CalledToDiscard
 		val chop = game.chop(state.holderOf(order))
 
-		if game.inEndgame then
+		if game.inEndgameState then
 			if game.lastActions.zipWithIndex.forall((action, i) => i == state.ourPlayerIndex || action.existsM { case _: ClueAction => true }) then
 				0		// Everyone stalled previously, stop stalling
 			else
@@ -242,7 +242,7 @@ def _evalAction(game: Reactor, action: Action): Double =
 
 		case clue: ClueAction =>
 			val mult = if game.me.obviousPlayables(game, state.ourPlayerIndex).nonEmpty then
-				if game.inEndgame then 0.1 else 0.25
+				if game.inEndgamePace then 0.1 else 0.25
 			else
 				0.5
 			val result = getResult(game, hypoGame, clue)
@@ -256,7 +256,7 @@ def _evalAction(game: Reactor, action: Action): Double =
 
 		case PlayAction(_, order, id) =>
 			def unknownDupe(id: Identity) =
-				!game.inEndgame &&
+				!game.inEndgameState &&
 				visibleFind(state, game.me, id, excludeOrder = order).exists: o =>
 					game.isTouched(o) && !hypoGame.common.orderTrash(hypoGame, o)
 
@@ -337,7 +337,7 @@ def evalGame(orig: Reactor, game: Reactor, offset: Int): Double =
 	if state.score == orig.state.maxScore then
 		return 100
 
-	val stateVal = evalState(state, inEndgame = orig.inEndgame || orig.state.remScore < state.variant.suits.length, offset)
+	val stateVal = evalState(state, inEndgame = orig.inEndgameState, offset)
 
 	def inverted(order: Int) = state.deck(order).id().exists(state.isInverted)
 
@@ -402,7 +402,7 @@ def evalGame(orig: Reactor, game: Reactor, offset: Int): Double =
 					evalPlay(order)
 				case _ => 0
 
-	val bdrVal = 2.5 * state.variant.allIds.summing: id =>
+	val bdrVal = 2.5 * state.allIds.summing: id =>
 		val discarded = state.discardStacks(id.suitIndex)(id.rank - 1)
 
 		lazy val duplicate = state.heldOrders.find: o =>

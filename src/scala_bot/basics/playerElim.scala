@@ -491,12 +491,12 @@ extension (p: Player)
 						acc
 					else if viableOrders.size == 1 then
 						val order = viableOrders.head
-						Log.info(s"resolving sarcastic link for ${state.logId(id)} from $orders to $order (${p.name})")
+						Log.info(s"resolving sarcastic link for ${state.logId(id)} from ${orders.fmt} to $order (${p.name})")
 						(player.withThought(order)(_.copy(inferred = IdentitySet.single(id))),
 							order +: sarcastics)
 					else
 						if viableOrders.size < orders.size then
-							Log.info(s"updating sarcastic link for ${state.logId(id)} to $viableOrders (${p.name})")
+							Log.info(s"updating sarcastic link for ${state.logId(id)} to ${viableOrders.fmt} (${p.name})")
 						(player.copy(links = Link.Sarcastic(viableOrders, id) +: player.links), sarcastics)
 
 				case Link.Unpromised(orders, ids) =>

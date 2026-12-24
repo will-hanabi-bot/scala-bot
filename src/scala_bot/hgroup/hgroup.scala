@@ -170,7 +170,9 @@ case class HGroup(
 	override def validArr(id: Identity, order: Int): Boolean =
 		val playables = this.me.thinksPlayables(this, state.ourPlayerIndex)
 
-		if playables.contains(order) then
+		if this.meta(order).status == CardStatus.Sarcastic then
+			this.me.thoughts(order).possibilities.contains(id)
+		else if playables.contains(order) then
 			state.isPlayable(id)
 		else if this.isTouched(order) && !(if state.ourHand.contains(order) then this.me else this.common).thoughts(order).reset then
 			val good = this.me.thoughts(order).infoLock.getOrElse(this.me.thoughts(order).possible).difference(state.trashSet)
@@ -247,7 +249,11 @@ case class HGroup(
 		state.canClue &&
 		state.numPlayers > 2 &&
 		!common.thinksLoaded(this, bob) &&
-		chop(bob).flatMap(state.deck(_).id()).exists(state.isCritical)
+		chop(bob).flatMap(state.deck(_).id()).exists: id =>
+			state.isCritical(id) || {
+				(state.isPlayable(id) || (state.isUseful(id) && id.rank == 2)) &&
+				visibleFind(state, this.me, id, infer = true, excludeOrder = chop(bob).get).isEmpty
+			}
 
 	def invalidFocus(giver: Int, clue: ClueLike, id: Identity, focusResult: FocusResult) =
 		val FocusResult(focus, chop, positional) = focusResult
@@ -262,7 +268,7 @@ case class HGroup(
 
 		state.isBasicTrash(id) ||
 		(state.variant.pinkish && !positional.contains(Positional.Pink) && !positional.contains(Positional.TrashPush) && clue.kind == ClueKind.Rank && clue.value != id.rank) ||
-		(!this.inEndgame && state.variant.inverted && chop && state.isInverted(id) && state.isPlayable(id)) ||
+		(!this.inEndgameState && state.variant.inverted && chop && state.isInverted(id) && state.isPlayable(id)) ||
 		orangePlayClueAssumption ||
 		visibleFind(state, common, id, infer = true, excludeOrder = focus).exists: o =>
 			this.me.thoughts(o).matches(id) ||
@@ -422,15 +428,30 @@ case class HGroup(
 			newlyClued.length > 1 &&
 			newlyClued.forall(state.inStartingHand)
 
-		if chop.exists(orders.contains) then
-			if this.level >= Level.TrashMoves && isTrashClue(prev, this, action, chop.get) then
-				val cluedGame = orders.foldLeft(prev): (a, o) =>
-					a.withCard(o)(_.copy(clued = true))
-				val tpFocus = cluedGame.chop(receiver)
+		val tempo5 = orders.find: o =>
+			val poss = common.thoughts(o).possible.intersect(state.variant.touchPossibilities(clue))
 
-				return tpFocus.fold(FocusResult(chop.get, chop = true)): focus =>
-					// Log.highlight(Console.CYAN, s"trash push on ${state.logId(focus)} $focus")
-					FocusResult(focus, positional = Some(Positional.TrashPush))
+			prev.state.deck(o).clued &&
+			!prev.common.hypoPlays.contains(o) &&
+			poss.length == 1 &&
+			state.isPlayable(poss.head) &&
+			poss.head.rank == 5 &&
+			state.hands(receiver).exists(o2 => o2 > o && prev.state.deck(o2).clues.exists(_.isEq(ClueKind.Rank, 5)))
+
+		if chop.exists(orders.contains) then
+			if isTrashClue(prev, this, action, chop.get) then
+				if tempo5.isDefined then
+					// Log.highlight(Console.CYAN, s"tempo focus inversion on ${tempo5.get}!")
+					return FocusResult(tempo5.get)
+
+				if this.level >= Level.TrashMoves && !tempo5.isDefined then
+					val cluedGame = orders.foldLeft(prev): (a, o) =>
+						a.withCard(o)(_.copy(clued = true))
+					val tpFocus = cluedGame.chop(receiver)
+
+					return tpFocus.fold(FocusResult(chop.get, chop = true)): focus =>
+						// Log.highlight(Console.CYAN, s"trash push on ${state.logId(focus)} $focus")
+						FocusResult(focus, positional = Some(Positional.TrashPush))
 
 			if !stale1 then
 				return FocusResult(chop.get, chop = true)
@@ -911,34 +932,42 @@ object HGroup:
 				.copy(dcStatus = DcStatus.None)
 				.checkDDA(playerIndex, id)
 				.withMove(DiscardInterp.None)
-			.when(_.inEarlyGame): g =>
-				// Bombing an inverted card on chop ends early game
-				val endEarlyGame = (!failed || (prev.chop(playerIndex).contains(order) && inverted)) &&
-					!state.deck(order).clued &&
-					!prev.common.orderTrash(prev, order) && {
-						game.meta(order).status == CardStatus.None ||
-						game.meta(order).status == CardStatus.PermissionToDiscard ||
-						game.meta(order).status == CardStatus.ChopMoved
+			.pipe: g =>
+				if g.inEarlyGame then
+					// Bombing an inverted card on chop ends early game
+					val endEarlyGame = (!failed || (prev.chop(playerIndex).contains(order) && inverted)) &&
+						!state.deck(order).clued && {
+							game.meta(order).status == CardStatus.None ||
+							game.meta(order).status == CardStatus.PermissionToDiscard ||
+							game.meta(order).status == CardStatus.ChopMoved
+						}
+
+					// Write staleness if ending early game
+					val writeStaleness = endEarlyGame &&
+						g.level >= Level.Context &&
+						prev.state.canClue
+
+					g.when(_ => writeStaleness): g =>
+						g.state.hands.zipWithIndex.foldLeft(g) { case (acc, (hand, index)) =>
+							if index == playerIndex then
+								// The discarder may still have useful cards
+								acc
+							else
+								hand.foldLeft(acc): (a, order) =>
+									a.withMeta(order): m =>
+										m.copy(staleIds = m.staleIds.union(g.state.playableSet))
 					}
+					.copy(inEarlyGame = !endEarlyGame)
+				else
+					// Whether cluing 1 to the discarder was blocked by this card
+					val blocked = id.exists(i => i.rank == 1 || state.variant.suits(i.suitIndex).pinkish)
 
-				// Write staleness if ending early game
-				val writeStaleness = endEarlyGame &&
-					g.level >= Level.Context &&
-					prev.state.canClue
-
-				// Whether cluing 1 to the discarder was blocked by this card
-				val blocked = id.exists(i => i.rank == 1 || state.variant.suits(i.suitIndex).pinkish)
-
-				g.when(_ => writeStaleness): g =>
-					g.state.hands.zipWithIndex.foldLeft(g) { case (acc, (hand, index)) =>
-						if index == playerIndex && blocked then
-							acc
-						else
-							hand.foldLeft(acc): (a, order) =>
-								a.withMeta(order): m =>
-									m.copy(staleIds = m.staleIds.union(g.state.playableSet))
-				}
-				.copy(inEarlyGame = !endEarlyGame)
+					g.when(_.level >= Level.Context && !failed && !prev.state.deck(order).clued && blocked && prev.meta(order).staleIds.nonEmpty): g =>
+						// Discarding a stale 1/pink card means it could have blocked a 1 clue during early game
+						val clearedStale = prev.meta(order).staleIds
+						g.state.hands(playerIndex).foldLeft(g): (a, o) =>
+							a.withMeta(o): m =>
+								m.copy(staleIds = m.staleIds.difference(clearedStale))
 			.elim()
 
 		def interpretPlay(prev: HGroup, game: HGroup, action: PlayAction): HGroup =
@@ -1037,7 +1066,7 @@ object HGroup:
 						val discardOrders =
 							val discardable = game.findDiscardable(state.ourPlayerIndex)
 
-							if game.level < Level.Endgame || (!game.inEndgame && state.remScore > 5) then
+							if game.level < Level.Endgame || !game.inEndgameState then
 								val (clued, unclued) = discardable.partition(state.deck(_).clued)
 								if clued.nonEmpty then
 									unclued.minOption.fold(clued)(clued :+ _)
@@ -1246,7 +1275,7 @@ object HGroup:
 				.orElse(game.chop(playerIndex))
 				.getOrElse(game.players(playerIndex).lockedDiscard(state, playerIndex))
 
-			if game.level >= Level.Endgame && (game.inEndgame || state.remScore < state.variant.suits.length) then
+			if game.level >= Level.Endgame && game.inEndgameState then
 				val expected = PerformAction.tryDiscard(game, expectedDc)
 				val positionals = state.hands(playerIndex).filter: o =>
 					val index = state.hands(playerIndex).indexOf(o)

@@ -48,9 +48,9 @@ def getResult(game: HGroup, hypo: HGroup, action: ClueAction, log: Boolean = tru
 		(if playables.nonEmpty then 0.5 else 0) +
 		-dupedPlayables +
 		// 0.2 * untouchedPlays +
-		(if game.inEndgame then 0.01 else 0.1) * revealedTrash +
-		(if game.inEndgame then 0.2 else 0.1) * fill.length +
-		(if game.inEndgame then 0.1 else 0.05) * elim.length +
+		(if game.inEndgameState then 0.01 else 0.1) * revealedTrash +
+		(if game.inEndgameState then 0.2 else 0.1) * fill.length +
+		(if game.inEndgameState then 0.1 else 0.05) * elim.length +
 		-0.1 * badTouch.size +
 		-2 * avoidableDupe +
 		pangOfGuilt +
@@ -122,6 +122,7 @@ def advance(orig: HGroup, game: HGroup, offset: Int): Double =
 	lazy val earlyGameClue = game.earlyGameClue(playerIndex)
 
 	val stopLookahead =
+		state.score == state.maxScore ||
 		state.endgameTurns.contains(0) ||
 		playerIndex == state.ourPlayerIndex && (offset > 3 || (state.numPlayers > 2 && orig.state.clueTokens > 2)) ||
 		(orig.inEarlyGame && state.variant.rainbowish && state.variant.pinkish && offset == 2)
@@ -177,7 +178,7 @@ def advance(orig: HGroup, game: HGroup, offset: Int): Double =
 						val canSdcm =
 							state.clueTokens < 8 &&
 							game.dcStatus == DcStatus.None &&
-							!game.inEndgame &&
+							!game.inEndgamePace &&
 							earlyGameClue.isEmpty &&
 							!game.mustClue(playerIndex) &&
 							!game.common.thinksLoaded(game, bob)
@@ -200,7 +201,7 @@ def advance(orig: HGroup, game: HGroup, offset: Int): Double =
 						else
 							maxPlay.max(sv)
 
-					if state.numPlayers == 2 && playerIndex != state.ourPlayerIndex then
+					if (state.numPlayers == 2 && playerIndex != state.ourPlayerIndex) || state.remScore == 1 || !state.canClue then
 						accValue		// assume they won't clue us
 					else
 						Log.info(s"${indent(offset)}${state.names(playerIndex)} also trying clue")
@@ -300,7 +301,7 @@ def advance(orig: HGroup, game: HGroup, offset: Int): Double =
 
 				val value = clueProb * clueVal + (1.0 - clueProb) * dcVal
 
-				val sdcmValue = if !trash.contains(dcOrder) || state.canClue || game.inEndgame then -999 else
+				val sdcmValue = if !trash.contains(dcOrder) || state.canClue || game.inEndgamePace then -999 else
 					game.chop(playerIndex).fold(-999.0): chop =>
 						forceSdcm(orig, game, playerIndex, chop, offset, knownTrash = false)
 
@@ -337,7 +338,7 @@ def _evalAction(game: HGroup, action: Action): Double =
 						0
 
 				val value =
-					if game.me.thinksPlayables(game, state.ourPlayerIndex).nonEmpty && game.inEndgame then
+					if game.me.thinksPlayables(game, state.ourPlayerIndex).nonEmpty && game.inEndgamePace then
 						-1 + clueValue
 					else if game.me.thinksPlayables(game, state.ourPlayerIndex).exists(p => game.me.thoughts(p).id(infer = true).exists(id => game.me.hypoStacks(id.suitIndex) > id.rank)) then
 						Log.highlight(Console.CYAN, "holding up a play sequence to clue!")
@@ -437,14 +438,14 @@ def _evalAction(game: HGroup, action: Action): Double =
 					Left(-100.0)
 				else
 					val dcValue =
-						if hypoGame.lastMove == Some(DiscardInterp.Sarcastic) && !game.inEndgame then
+						if hypoGame.lastMove == Some(DiscardInterp.Sarcastic) && !game.inEndgameState then
 							// Certain Discards are very important
 							if !state.deck(order).clued then 1.2 else 0.7
 						else
 							0
 
-					val best = advance(game, hypoGame, 1) + dcValue
-					Log.info(f"${action.fmt(state)}%s: $best%.2f (${hypoGame.lastMove.get}%s)")
+					val best = advance(game, hypoGame, 1)
+					Log.info(f"${action.fmt(state)}%s: $best%.2f (${hypoGame.lastMove.get}%s) + $dcValue")
 					Right(best + accValue)
 			.when(_ != -100):
 				_ / poss.length
@@ -453,7 +454,20 @@ def _evalAction(game: HGroup, action: Action): Double =
 
 	if value == -100 then
 		Log.info("mistake! -100")
-		-100
+		return -100
+
+	val bob = state.nextPlayerIndex(state.ourPlayerIndex)
+
+	// Don't leave a crit on unloaded Bob's chop if we're at 4+ clues
+	val bobCritPenalty =
+		!game.inEarlyGame &&
+		state.clueTokens >= 4 &&
+		!game.me.thinksLoaded(game, bob) &&
+		game.chop(bob).flatMap(state.deck(_).id()).exists(state.isCritical)
+
+	if bobCritPenalty && !action.matchesP { case c: ClueAction => c.orders.contains(game.chop(bob).get) } then
+		Log.highlight(Console.MAGENTA, s"penalty for letting unloaded ${state.names(bob)}'s chop ride!")
+		value - 0.5
 	else
 		value
 
@@ -497,7 +511,7 @@ def evalGame(orig: HGroup, game: HGroup, offset: Int): Double =
 		Log.warn(s"back to us with zero clues and locked!")
 		return -10
 
-	val stateVal = evalState(orig.state, state, inEndgame = orig.inEndgame || orig.state.remScore < 5, offset)
+	val stateVal = evalState(orig.state, state, inEndgame = orig.inEndgameState, offset)
 
 	val futureVal = (if orig.inEarlyGame then 1.5 else 1) * game.common.hypoPlays.summing: order =>
 		game.me.thoughts(order).id(infer = true) match
@@ -513,7 +527,7 @@ def evalGame(orig: HGroup, game: HGroup, offset: Int): Double =
 				else
 					0.4
 
-	val bdrVal = state.variant.allIds.summing: id =>
+	val bdrVal = state.allIds.summing: id =>
 		val prevDiscarded = orig.state.discardStacks(id.suitIndex)(id.rank - 1)
 		val discarded = state.discardStacks(id.suitIndex)(id.rank - 1).filterNot(prevDiscarded.contains)
 

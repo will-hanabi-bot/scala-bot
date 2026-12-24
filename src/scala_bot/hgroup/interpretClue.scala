@@ -20,6 +20,12 @@ def evaluateCM(ctx: ClueContext, chopMoved: Seq[Int]): ClueInterp =
 	val state = game.state
 	val ClueAction(giver, receiver, _, clue) = action
 
+	val betterTcmAvailable = chopMoved.find: o =>
+		o > chopMoved.min &&
+		state.allValidClues(receiver).exists: clue =>
+			val touched = state.clueTouched(state.hands(receiver), clue)
+			touched.length == 1 && touched.head == o
+
 	// Chop is a playable inverted card
 	if state.deck(chopMoved.min).id().exists(id => state.isInverted(id) && state.isPlayable(id)) then
 		ClueInterp.Mistake
@@ -30,10 +36,13 @@ def evaluateCM(ctx: ClueContext, chopMoved: Seq[Int]): ClueInterp =
 			ClueInterp.Mistake
 	else if chopMoved.forall(o => state.deck(o).id().exists(game.me.isTrash(game, _, o))) then
 		ClueInterp.Useless
+	else if betterTcmAvailable.isDefined then
+		// Log.info(s"better tcm available focusing ${betterTcmAvailable.get}!")
+		ClueInterp.Mistake
 	else
 		ClueInterp.Discard
 
-def unacceptableClue(prev: HGroup, game: HGroup, @annotation.unused action: ClueAction): Boolean =
+def unacceptableClue(prev: HGroup, game: HGroup, action: ClueAction): Boolean =
 	val state = game.state
 	val ClueAction(giver, receiver, orders, clue) = action
 
@@ -69,7 +78,7 @@ def unacceptableClue(prev: HGroup, game: HGroup, @annotation.unused action: Clue
 		game.gainedStatus(game, o, CardStatus.CalledToPlay)
 
 	val badPlay = newPlayables.find: o =>
-		!(game.me.hypoPlays.contains(o) || (prev.inEndgame && state.deck(o).id().exists(state.isPlayable)))
+		!(game.me.hypoPlays.contains(o) || (prev.inEndgamePace && state.deck(o).id().exists(state.isPlayable)))
 
 	if badPlay.isDefined then
 		Log.warn(s"clue ${action.fmt(state)} results in ${state.logId(badPlay.get)} ${badPlay.get} looking playable! ${game.me.hypoPlays.fmt}")
@@ -94,11 +103,10 @@ def unacceptableClue(prev: HGroup, game: HGroup, @annotation.unused action: Clue
 			val oldest5 = state.hands(playerIndex).findLast: o =>
 				val card = state.deck(o)
 
+				!card.clued &&
+				o > chop &&
 				card.id().exists: id =>
-					o > chop &&
-					id.rank == 5 &&
-					!state.variant.suits(id.suitIndex).brownish &&
-					!card.clued
+					id.rank == 5 && !state.variant.suits(id.suitIndex).brownish
 
 			oldest5.filter: o =>
 				val ordersCloserToChop = state.hands(playerIndex).filter(o2 => o2 < o && o2 >= chop)
@@ -129,46 +137,44 @@ def checkHFix(ctx: ClueContext): Option[HGroup] =
 
 	checkFix(prev, game, action) match
 		// Check for pink 1's fix, which won't be caught by checkFix().
-		case FixResult.None if state.variant.pinkish && prev.common.hypoStacks.contains(0) =>
+		case FixResult.None if state.variant.pinkish && state.playStacks.contains(0) =>
 			val fixed = orders.filter: o =>
 				!prev.meta(o).focused &&
 				// state.deck(o).rank != 1 &&
 				prev.common.thoughts(o).inferred.forall(_.rank == 1) &&
 				!prev.common.thoughts(o).possible.forall(_.rank == 1) &&
-				!prev.waiting.exists(wc => wc.connections.exists(_.order == o) && !prev.xmeta(o).idUncertain) && (
+				!prev.waiting.exists(wc => wc.connections.exists(_.order == o) && !prev.xmeta(o).idUncertain) && {
 					(clue.kind == ClueKind.Rank && clue.value != 1) ||
 					(clue.kind == ClueKind.Colour && game.knownAs(o, PINKISH) && !prev.knownAs(o, PINKISH))
-				)
+				}
 
-			if fixed.isEmpty then None else
+			Option.when(fixed.nonEmpty):
 				val promise = clue.kind == ClueKind.Rank && !(chop && (clue.value == 2 || clue.value == 5))
 				val fixedOrder = prev.next1(fixed).get
 
-				val mistake =
-					if promise then
-						state.deck(fixedOrder).id().exists(_.rank != clue.value)
-					else
-						state.deck(fixedOrder).id().exists(_.rank == 1)
+				val mistake = state.deck(fixedOrder).id().exists: id =>
+					if promise then id.rank != clue.value else id.rank == 1
 
 				if mistake then
 					Log.error("looked like pink fix but didn't match possible interpretations?")
 				else
 					Log.info(s"pink fix${if promise then " promise" else ""}! $fixedOrder")
 
-				Some:
-					game.withThought(fixedOrder): t =>
-						val newInferred = if promise then t.possible.filter(i => i.rank == clue.value && !state.isPlayable(i)) else t.possible.difference(state.playableSet)
-						t.copy(
-							inferred = newInferred,
-							infoLock = newInferred.toOpt
-						)
-					.pipe: g =>
-						orders.foldLeft(g): (acc, o) =>
-							if o == fixedOrder then
-								acc
-							else
-								acc.withThought(o)(t => t.copy(inferred = t.possible))
-					.withMove(if !mistake then ClueInterp.Fix else ClueInterp.Mistake)
+				game.withThought(fixedOrder): t =>
+					val newInferred =
+						if promise then
+							t.possible.filter(i => i.rank == clue.value && !state.isPlayable(i))
+						else
+							t.possible.difference(state.playableSet)
+					t.copy(
+						inferred = newInferred,
+						infoLock = newInferred.toOpt
+					)
+				.pipe: g =>
+					orders.foldLeft(g): (acc, o) =>
+						if o == fixedOrder then acc else
+							acc.withThought(o)(t => t.copy(inferred = t.possible))
+				.withMove(if !mistake then ClueInterp.Fix else ClueInterp.Mistake)
 
 		case FixResult.Normal(cluedResets, duplicateReveals) =>
 			Log.info(s"fix clue! not inferring anything else $cluedResets $duplicateReveals")
@@ -267,7 +273,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 			if simplest.isEmpty then
 				Log.warn("no inferences!")
 
-				if game.inEndgame && clue.kind == ClueKind.Colour && orders.length == 1 && game.common.thoughts(focus).id().nonEmpty && state.numPlayers == 2 then
+				if game.inEndgamePace && clue.kind == ClueKind.Colour && orders.length == 1 && game.common.thoughts(focus).id().nonEmpty && state.numPlayers == 2 then
 					game.withMove(ClueInterp.Useless)
 				else
 					game.withMove(ClueInterp.Mistake)
@@ -333,7 +339,7 @@ def interpNormalClue(ctx: ClueContext, symmetricInterp: SymmetricInterp, thinksS
 							game.players(receiver).thoughts(newFocus).possible.intersect(fp.ids).nonEmpty ||
 							game.players(giver).thoughts(newFocus).possible.intersect(fp.ids).nonEmpty
 
-						Log.info(s"focus poss ${focusPoss.map(_.ids)} ${possible.map(_.ids)} ${newCtx.focusResult.focus}")
+						Log.info(s"focus poss ${focusPoss.map(_.ids.fmt(state))} ${possible.map(_.ids.fmt(state))} ${newCtx.focusResult.focus}")
 
 						occamsRazor(newCtx, possible, receiver)
 
