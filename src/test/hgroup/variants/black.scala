@@ -10,11 +10,10 @@ import scala_bot.logger.{Logger, LogLevel}
 class Black extends munit.FunSuite:
 	override def beforeAll() = Logger.setLevel(LogLevel.Off)
 
-	private val RainbowBlack6 = Variant(
-		1000,
+	private val RainbowBlack6 = Variant.create(
 		"Black & Rainbow (6 Suits)",
 		Vector("Red", "Yellow", "Green", "Blue", "Black", "Rainbow"),
-		shorts = Some(Vector('r', 'y', 'g', 'b', 'k', 'm'))
+		Vector('r', 'y', 'g', 'b', 'k', 'm')
 	)
 
 	test("understands k3/4 save with black (considering possible bad-touch k2)"):

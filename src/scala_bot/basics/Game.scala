@@ -129,9 +129,6 @@ trait Game:
 	/** Whether the convention considers a player with a card that has PTD to be loaded. */
 	def loadedOnPtd: Boolean = false
 
-	/** Whether the convention considers rank-clued cards to be !inverted when determining playability. */
-	def assumeNotInverted: Boolean = false
-
 trait GameOps[G <: Game]:
 	/** Returns a copy of the game state, but restarted from the beginning.
 	  * @param game     The current game state.
@@ -314,7 +311,7 @@ extension[G <: Game](game: G)
 		.contains(id)
 
 	/** Returns whether the order is known to be a particular special suit from empathy. */
-	def knownAs(order: Int, regex: Regex, specialRank: Option[Int] = None) =
+	def knownAs(order: Int, regex: Regex, specialRank: Seq[Int] = Nil) =
 		game.common.thoughts(order).possible.forall: i =>
 			regex.matches(game.state.variant.suits(i.suitIndex).name) ||
 			specialRank.contains(i.rank)
@@ -621,7 +618,7 @@ extension[G <: Game](game: G)
 				val write = notes.get(order).forall(prev => finalNote != prev.last && state.turnCount > prev.turn)
 
 				if write then
-					val full = notes.get(order).map(n => s"${n.full} | ").getOrElse("").appendedAll(s"t${state.turnCount}: $finalNote")
+					val full = notes.get(order).map(n => s"${n.full} | ").getOrElse("").appendedAll(s"#${state.turnCount} $finalNote")
 
 					val newCmds =
 						if !game.catchup && game.inProgress then

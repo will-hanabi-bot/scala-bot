@@ -21,9 +21,9 @@ private def reactiveFocus(state: State, receiver: Int, action: ClueAction) =
 
 	clue.kind match
 		case ClueKind.Colour =>
-			if state.variant.rainbowish || state.variant.rainbowS then clue.value + 1 else focusIndex + 1
+			if state.variant.rainbowish || state.variant.rankMods.exists(_.contains(VarMod.Rainbowish)) then clue.value + 1 else focusIndex + 1
 		case ClueKind.Rank =>
-			if state.variant.pinkish || state.variant.pinkS then clue.value else focusIndex + 1
+			if state.variant.pinkish || state.variant.rankMods.exists(_.contains(VarMod.Pinkish)) then clue.value else focusIndex + 1
 
 def interpretStable(prev: Reactor, game: Reactor, action: ClueAction, stall: Boolean) =
 	val ClueAction(giver, receiver, _, _) = action
@@ -190,12 +190,16 @@ private def tryStable(prev: Reactor, game: Reactor, action: ClueAction, stall: B
 
 					case None =>
 						val focus =
-							lazy val muddyCards = orders.filter(game.knownAs(_, MUDDY, if state.variant.rainbowS then state.variant.specialRank else None)).sortBy(o => -o)
+							lazy val muddyCards =
+								val rainbowRanks = state.variant.rankMods.zipWithIndex.collect:
+									case (mods, i) if mods.contains(VarMod.Rainbowish) => i
+
+								orders.filter(game.knownAs(_, MUDDY, rainbowRanks)).sortBy(o => -o)
 
 							if state.variant.pinkish && clue.kind == ClueKind.Rank then
 								// Pink positional
 								state.hands(receiver).lift(clue.value - 1)
-							else if (state.variant.rainbowS || state.variant.muddy || (state.variant.rainbowish && state.variant.pinkish)) && clue.kind == ClueKind.Colour && muddyCards.nonEmpty then
+							else if (state.variant.rankMods.exists(_.contains(VarMod.Rainbowish)) || state.variant.muddy || (state.variant.rainbowish && state.variant.pinkish)) && clue.kind == ClueKind.Colour && muddyCards.nonEmpty then
 								// Mud clue
 								val coloursAvailable = state.variant.colourableSuits.length
 								val focusIndex = (clue.value - coloursAvailable + 6*muddyCards.length) % muddyCards.length
@@ -204,7 +208,7 @@ private def tryStable(prev: Reactor, game: Reactor, action: ClueAction, stall: B
 							else
 								val possiblePlays = orders.filter(game.common.thoughts(_).inferred.intersect(state.playableSet).nonEmpty)
 
-								if clue.kind == ClueKind.Rank || state.variant.colourableSuits(clue.value).suitType.pinkish then
+								if clue.kind == ClueKind.Rank || state.variant.colourableSuits(clue.value).pinkish then
 									possiblePlays.maxOption
 								else
 									possiblePlays.minOption
@@ -249,7 +253,7 @@ private def tryStable(prev: Reactor, game: Reactor, action: ClueAction, stall: B
 				clue.kind == ClueKind.Rank &&
 				!prev.common.obviousLoaded(game, receiver) &&
 				state.variant.suits.zipWithIndex.exists: (suit, suitIndex) =>
-					suit.suitType.brownish && state.playStacks(suitIndex) + 1 < state.maxRanks(suitIndex) &&
+					suit.brownish && state.playStacks(suitIndex) + 1 < state.maxRanks(suitIndex) &&
 					!newlyTouched.contains(state.hands(receiver)(0))
 
 			if brownishTcm then

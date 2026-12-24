@@ -73,17 +73,17 @@ def colourSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 	if !state.variant.cardTouched(id, clue) || !thought.possible.contains(id) || state.isBasicTrash(id) || state.isPlayable(id) then
 		return SaveResult.Invalid
 
-	if rank == 5 && suit.name != "Black" && !suit.suitType.brownish then
+	if rank == 5 && suit.name != "Black" && !suit.brownish then
 		return SaveResult.Invalid
 
-	if state.variant.criticalRank.contains(rank) then
+	if state.variant.rankMods(rank).contains(VarMod.Critical) then
 		return SaveResult.Invalid
 
 	var saveLink: Option[SaveLink] = None
 
 	if suit.name == "Black" && (rank == 2 || rank == 5) then
-		val rankClueUnavailable = state.variant.specialRank.contains(rank) &&
-			(state.variant.pinkS || state.variant.brownS || state.variant.deceptiveS)
+		val rankClueUnavailable = state.variant.rankMods(rank).exists: m =>
+			m == VarMod.Pinkish || m == VarMod.Brownish || m == VarMod.Deceptive
 
 		// Exception 3: filled in an ancillary card
 		val filledIn = orders.exists: o =>
@@ -114,7 +114,7 @@ def colourSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 			state.isUseful(i) && {
 				val s = state.variant.suits(i.suitIndex)
 				s.name == "Black" ||
-				((s.suitType.rainbowish || (state.variant.rainbowS && state.variant.specialRank.contains(i.rank))) && state.isCritical(i))
+				((s.rainbowish || state.variant.rankMods(i.rank).contains(VarMod.Rainbowish)) && state.isCritical(i))
 			}
 
 		val unconditionalMulti = extraNewlyTouched.nonEmpty && (
@@ -153,7 +153,7 @@ def colourSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 
 			saveLink = Some(link)
 
-	if suit.suitType.brownish && prev.common.thinksLoaded(prev, receiver) then
+	if suit.brownish && prev.common.thinksLoaded(prev, receiver) then
 		return SaveResult.Invalid
 
 	if "Dark Rainbow|Dark Prism".r.unanchored.matches(suit.name) then
@@ -181,12 +181,12 @@ def colourSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 	if suit.name.contains("Cocoa") && clue.value != muddySaveColour then
 		return SaveResult.Invalid
 
-	if suit.suitType.inverted && suit.suitType.dark && (rank == 1 || rank == 2 || rank == 5) then
+	if suit.inverted && suit.dark && (rank == 1 || rank == 2 || rank == 5) then
 		return SaveResult.Invalid
 
 	val valid = state.isCritical(id) ||
-		(suit.suitType.brownish && rank == 2) ||
-		(suit.suitType.inverted && (rank == 3 || rank == 4))
+		(suit.brownish && rank == 2) ||
+		(suit.inverted && (rank == 3 || rank == 4))
 
 	if !valid then
 		SaveResult.Invalid
@@ -221,7 +221,7 @@ def rankSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 		saveLink = Some(link)
 
 	val loaded34 = prev.common.thinksLoaded(prev, receiver) &&
-		(state.variant.suits.exists(s => s.suitType.whitish && !s.suitType.brownish) || state.includesVariant("Dark Rainbow|Dark Prism".r)) &&
+		(state.variant.suits.exists(s => s.whitish && !s.brownish) || state.includesVariant("Dark Rainbow|Dark Prism".r)) &&
 		(rank == 3 || rank == 4)
 
 	if loaded34 then
@@ -332,7 +332,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 		!positional.contains(Positional.Pink) && clue.kind == ClueKind.Rank &&
 		orders.forall(o => prev.state.deck(o).clued && game.knownAs(o, PINKISH)) &&
 		state.variant.suits.zipWithIndex.forall: (suit, suitIndex) =>
-			!suit.suitType.pinkish ||
+			!suit.pinkish ||
 			common.isTrash(game, Identity(suitIndex, clue.value), focus)
 		&&
 		game.common.thoughts(focus).possible.difference(state.criticalSet).exists:
@@ -355,7 +355,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 			.withMeta(focus): m =>
 				m.copy(trash = m.trash ||
 					state.variant.suits.zipWithIndex.forall: (suit, suitIndex) =>
-						!suit.suitType.pinkish ||
+						!suit.pinkish ||
 						game.state.isBasicTrash(Identity(suitIndex, clue.value))
 				)
 			.withMove:
@@ -366,7 +366,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 
 	val specialOrangeSituation = state.variant.inverted &&
 		clue.kind == ClueKind.Colour &&
-		state.variant.colourableSuits(clue.value).suitType.inverted
+		state.variant.colourableSuits(clue.value).inverted
 
 	if specialOrangeSituation then
 		val chopFix = chop && state.deck(focus).id().exists: id =>

@@ -55,6 +55,19 @@ class DupeTech extends munit.FunSuite:
 // 		assertEquals(game.lastMove, Some(ClueInterp.Play))
 // 		hasStatus(game, Bob, 1, CardStatus.Finessed)
 
+	test("doesn't give a bad duplicitous blind-play"):
+		val game = setup(HGroup.atLevel(5), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("r1", "r2", "b4", "b4", "g4"),
+			Vector("r3", "y3", "y4", "y4", "y3")
+		),
+			init = fullyKnown(Alice, 5, "r1")
+		)
+		.pipe(takeTurn("Alice clues red to Cathy"))
+
+		// This doesn't work because Bob will always assume he has r2.
+		assertEquals(game.lastMove, Some(ClueInterp.Mistake))
+
 	test("understands a duplicitous layered finesse where the giver's card is unknown"):
 		val game = setup(HGroup.atLevel(5), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),

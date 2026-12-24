@@ -487,7 +487,7 @@ case class EndgameSolver[G <: Game](
 
 				state.deck(order).id() match
 					case None =>
-						// Log.info(s"can't identify $order ${game.players(playerTurn).thoughts(order)}")
+						throw new Error(s"can't identify $order ${game.players(playerTurn).thoughts(order)}")
 						None
 					case _ => tryAction(PerformAction.tryPlay(game, order), intended = Some(PerformAction.Play(order)))
 			.flatten

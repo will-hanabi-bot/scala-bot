@@ -221,6 +221,22 @@ class OrderCM extends munit.FunSuite:
 		// Only slot 4 is playable.
 		assertEquals(game.common.thinksPlayables(game, Alice.ordinal), Vector(game.state.hands(Alice.ordinal)(3)))
 
+	test("doesn't try to ocm with a potentially trash 1"):
+		val game = setup(HGroup.atLevel(4), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("r4", "y4", "g4", "b4", "b4"),
+			Vector("r4", "y4", "g4", "p4", "p5")
+		),
+			playStacks = Some(Vector(1, 1, 1, 0, 0)),
+			starting = Cathy
+		)
+		.pipe(takeTurn("Cathy clues 1 to Alice (slots 3,4,5)"))
+
+		// Since there are only 2 good 1's left, only slots 4 and 5 are playable.
+		// Alice should just play slot 5 rather than trying to OCM p5.
+		assertEquals(game.common.thinksPlayables(game, Alice.ordinal), Vector(game.state.hands(Alice.ordinal)(3), game.state.hands(Alice.ordinal)(4)))
+		assertEquals(game.takeAction.unsafeRunSync(), PerformAction.Play(game.state.hands(Alice.ordinal)(4)))
+
 	test("interprets a double ocm"):
 		val game = setup(HGroup.atLevel(4), Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),
