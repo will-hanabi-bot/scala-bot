@@ -126,7 +126,7 @@ def rainbowMismatch(prev: Game, game: Game, action: ClueAction, id: Identity, pr
 
 	val skip =
 		clue.kind != ClueKind.Colour ||
-		!state.variant.suits(id.suitIndex).suitType.rainbowish ||
+		!state.variant.suits(id.suitIndex).rainbowish ||
 		prev.knownAs(prompt, RAINBOWISH) ||
 		state.deck(prompt).clues.exists(_.isEq(clue))
 
@@ -137,9 +137,9 @@ def rainbowMismatch(prev: Game, game: Game, action: ClueAction, id: Identity, pr
 		orders.forall: o =>
 			if receiver == state.ourPlayerIndex then
 				game.me.thoughts(o).possible.forall: c =>
-					state.variant.suits(c.suitIndex).suitType.rainbowish
+					state.variant.suits(c.suitIndex).rainbowish
 			else
-				state.variant.suits(state.deck(o).id().get.suitIndex).suitType.rainbowish
+				state.variant.suits(state.deck(o).id().get.suitIndex).rainbowish
 
 	if !allRainbow then
 		return false
