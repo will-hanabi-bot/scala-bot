@@ -650,19 +650,23 @@ class TrashFinesse extends munit.FunSuite:
 			playStacks = Some(Vector(0, 1, 2, 0, 0)),
 			starting = Bob
 		)
-		.pipe(takeTurn("Bob clues 1 to Alice (slot 3)"))
+		.pipe(takeTurn("Bob clues 1 to Alice (slots 2,3)"))
 		.tap: g =>
 			// Cathy's slot 1 is expected to blind play.
 			assert(g.isBlindPlaying(g.state.hands(Cathy.ordinal)(0)))
 			// Alice's slots 4 and 5 should be chop moved.
 			hasStatus(g, Alice, 4, CardStatus.ChopMoved)
 			hasStatus(g, Alice, 5, CardStatus.ChopMoved)
-		.pipe(takeTurn("Cathy discards g4", "p3"))
+			assert(g.meta(g.state.hands(Alice.ordinal)(1)).trash)
+			assert(g.meta(g.state.hands(Alice.ordinal)(2)).trash)
+		.pipe(takeTurn("Cathy discards b3", "p3"))
 
-		// Alice's slot 3 should be assumed playable.
-		hasInfs(game, None, Alice, 3, Vector("r1", "b1", "p1"))
+		// Alice's slot 2 should be assumed playable.
+		hasInfs(game, None, Alice, 2, Vector("r1", "b1", "p1"))
 		// Alice is not chop moved.
 		hasStatus(game, Alice, 4, CardStatus.None)
+		assert(!game.meta(game.state.hands(Alice.ordinal)(1)).trash)
+		assert(!game.meta(game.state.hands(Alice.ordinal)(2)).trash)
 
 	test("will interpret receiving a reverse rank trash finesse"):
 		val game = setup(HGroup.atLevel(14), Vector(
@@ -799,7 +803,7 @@ class TrashFinesse extends munit.FunSuite:
 			hasInfs(g, None, Alice, 1, Vector("r1", "y2", "g2", "b2", "p2"))
 			hasInfs(g, None, Bob, 4, Vector("r1", "y1", "g1", "b1", "p1"))
 			assert(g.isBlindPlaying(g.state.hands(Alice.ordinal)(0)))
-			assertEquals(g.waiting.count(_.trashFinesse), 1)
+			assertEquals(g.waiting.count { case _: TrashFinesseWC => true; case _ => false }, 1)
 
 			// Bob's slot 5 is chop moved.
 			hasStatus(g, Bob, 5, CardStatus.ChopMoved)
@@ -998,7 +1002,7 @@ class TrashFinesse extends munit.FunSuite:
 
 		// Since Donald already has a blind play, this cannot be a trash bluff and Alice must play [y4,p4] as a trash finesse.
 		hasInfs(game, None, Alice, 1, Vector("y4", "p4"))
-		assertEquals(game.waiting.count(_.trashFinesse), 1)
+		assertEquals(game.waiting.count { case _: TrashFinesseWC => true; case _ => false }, 1)
 		hasStatus(game, Bob, 3, CardStatus.ChopMoved)
 		hasStatus(game, Bob, 4, CardStatus.ChopMoved)
 
@@ -1456,3 +1460,26 @@ class TrashFinesse extends munit.FunSuite:
 
 		assert(asObserver.meta(asObserver.state.hands(Donald.ordinal)(2)).trash)
 		hasStatus(asObserver, Donald, 4, CardStatus.ChopMoved)
+
+	test("doesn't assume others would prompt into a trash bluff"):
+		val game = setup(HGroup.atLevel(14), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("r1", "r1", "y1", "y1", "g1"),
+			Vector("b4", "b1", "g1", "p3", "p4")
+		),
+			starting = Bob,
+			playStacks = Some(Vector(5, 5, 5, 3, 0)),
+			init =
+				preClue[HGroup](Cathy, 4, Seq("purple")) andThen
+				preClue[HGroup](Cathy, 5, Seq("purple"))
+		)
+		.pipe(takeTurn("Bob clues 1 to Alice (slot 4)"))
+
+		// If this is a trash 1, Cathy will never try to prompt her purple cards.
+		hasStatus(game, Cathy, 1, CardStatus.Bluffed)
+
+		val notBluff = takeTurn("Cathy discards g1", "p1")(game)
+		hasInfs(notBluff, None, Alice, 4, Vector("p1"))
+
+		val bluff = takeTurn("Cathy plays b4", "p1")(game)
+		assert(bluff.common.orderKt(bluff, bluff.state.hands(Alice.ordinal)(3)))

@@ -357,7 +357,7 @@ case class Player(
 		card.clues.exists(state.variant.idTouched(id, _)) &&	// at least one clue matches
 		(
 			// Not trying to prompt a pink id, or forcing pink prompt
-			if !state.variant.suits(id.suitIndex).suitType.pinkish || forcePink then
+			if !state.variant.suits(id.suitIndex).pinkish || forcePink then
 				true
 			else
 				val clues = card.clues
@@ -367,7 +367,7 @@ case class Player(
 					clues.head.value != id.rank
 
 				val goodTouchPink = this.thoughts(order).possible.difference(state.trashSet).find: i =>
-					!state.variant.suits(i.suitIndex).suitType.pinkish
+					!state.variant.suits(i.suitIndex).pinkish
 
 				!misranked || goodTouchPink.isEmpty
 		)
@@ -399,8 +399,8 @@ case class Player(
 					Left(acc)
 				else if clue.kind == ClueKind.Rank && acc.rankInfo < 2 && !acc.ranksClued.contains(clue.value) then
 					val omniXorPink =
-						state.variant.suits.exists(s => s.suitType.pinkish && s.suitType.rainbowish) ^
-						state.variant.suits.exists(s => s.suitType.pinkish && !s.suitType.rainbowish)
+						state.variant.suits.exists(s => s.pinkish && s.rainbowish) ^
+						state.variant.suits.exists(s => s.pinkish && !s.rainbowish)
 
 					Right(acc.copy(
 						ranksClued = acc.ranksClued.incl(clue.value),
@@ -409,13 +409,13 @@ case class Player(
 					))
 				else if clue.kind == ClueKind.Colour && acc.colourInfo < 2 && !acc.coloursClued.contains(clue.value) then
 					val omniWithoutRainbow =
-						state.variant.suits.exists(s => s.suitType.pinkish && s.suitType.rainbowish) &&
-						!state.variant.suits.exists(s => !s.suitType.pinkish && s.suitType.rainbowish)
+						state.variant.suits.exists(s => s.pinkish && s.rainbowish) &&
+						!state.variant.suits.exists(s => !s.pinkish && s.rainbowish)
 
 					Right(acc.copy(
 						coloursClued = acc.coloursClued.incl(clue.value),
 						colourInfo = acc.colourInfo + 1,
-						rankInfo = if omniWithoutRainbow || state.variant.colourableSuits(clue.value).suitType.pinkish then 2 else acc.rankInfo
+						rankInfo = if omniWithoutRainbow || state.variant.colourableSuits(clue.value).pinkish then 2 else acc.rankInfo
 					))
 				else
 					Right(acc)
@@ -458,29 +458,6 @@ case class Player(
 				if state.isBasicTrash(p) then 5 else
 					(if percent == 1 then p.rank * 5 else 0) + p.rank - hypoStacks(p.suitIndex)
 		}._1
-
-	/** Returns the card most likely to be playable, breaking ties by leftmost.
-	  * If all cards are known unplayble, returns `None`.
-	  */
-	def anxietyPlay(state: State, playerIndex: Int): Option[Int] =
-		val hand = state.hands(playerIndex)
-		val playableExists = hand.exists: o =>
-			thoughts(o).possibilities.intersect(state.playableSet).nonEmpty
-
-		Option.when(playableExists):
-			hand.zipWithIndex.maxBy: (o, i) =>
-				val poss = thoughts(o).possibilities
-				val percent =
-					val playIds = poss.intersect(state.playableSet)
-
-					if state.variant.inverted then
-						val invertedChance = playIds.filter(state.isInverted).length.toDouble / poss.length
-						val nonInvertedChance = playIds.filter(!state.isInverted(_)).length.toDouble / poss.length
-						invertedChance.max(nonInvertedChance)
-					else
-						playIds.length.toDouble / poss.length
-				percent * 1000 - i
-			._1
 
 	/** Returns how many copies of the given id are unseen by this player. */
 	def unknownIds(state: State, id: Identity) =

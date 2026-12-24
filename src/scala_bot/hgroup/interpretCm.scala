@@ -11,7 +11,7 @@ def trashClueUsefulIds(prev: HGroup, game: HGroup, action: ClueAction, focus: In
 
 	val promisedIds = thought.possible.filter: id =>
 		state.variant.idTouched(id, clue) &&
-		(clue.kind != ClueKind.Rank || state.variant.deceptiveS || id.rank == clue.value)
+		(clue.kind != ClueKind.Rank || state.variant.rankMods.exists(_.contains(VarMod.Deceptive)) || id.rank == clue.value)
 
 	promisedIds.filter: id =>
 		!(
@@ -31,7 +31,7 @@ def isTrashClue(prev: HGroup, game: HGroup, action: ClueAction, focus: Int): Boo
 	if usefulIds.isEmpty then
 		!prev.common.orderKp(game, focus)
 	else
-		game.level >= Level.TrashMoves &&
+		// game.level >= Level.TrashMoves &&
 		usefulIds.length == 1 &&
 		state.isCritical(usefulIds.head) && {
 			val id = usefulIds.head
@@ -161,7 +161,7 @@ def interpret5cm(ctx: ClueContext, log: Boolean = true): Result5cm =
 		game.inEndgame ||
 		clue != BaseClue(ClueKind.Rank, 5) ||
 		prev.state.deck(focus).clued ||
-		game.inEarlyGame ||
+		(game.inEarlyGame && game.level < Level.Stalling) ||
 		chop.forall(orders.contains)
 
 	if not5cm then
