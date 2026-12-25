@@ -257,7 +257,7 @@ def _evalAction(game: RefSieve, action: Action): Double =
 
 		case PlayAction(playerIndex, order, _) =>
 			val uniqueInfs = game.me.thoughts(order).inferred.toList.filterNot: id =>
-				visibleFind(state, game.me, id, cond = (playerIndex, _) => playerIndex != state.ourPlayerIndex).exists(state.deck(_).clued)
+				visibleExists(state, game.me, id, cond = (playerIndex, order) => playerIndex != state.ourPlayerIndex && state.deck(order).clued)
 
 			uniqueInfs.foldLeftOpt[(Interp, Double)]((PlayInterp.None, 0.0)):
 				case ((_, value), id) =>

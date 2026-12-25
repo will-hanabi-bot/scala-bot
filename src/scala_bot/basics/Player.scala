@@ -130,12 +130,7 @@ case class Player(
 	  * Otherwise, the duplicate must be additionally touched.
 	  */
 	def isDuped(game: Game, id: Identity, excludeOrder: Int) =
-		val candidates = if game.goodTouch then
-			game.state.heldOrders.filter(game.isTouched).toList
-		else
-			game.state.hands(game.state.holderOf(excludeOrder))
-
-		candidates.exists: o =>
+		def isDupe(o: Int) =
 			o != excludeOrder &&
 			thoughts(o).matches(id, infer = true) &&
 			game.state.deck(o).matches(id, assume = true) &&		// card must actually match
@@ -146,6 +141,12 @@ case class Player(
 					(excludeOrder == -1 || orders.contains(excludeOrder)) && orders.contains(o) && ids.contains(id)
 				case link =>
 					(excludeOrder == -1 || link.getOrders.contains(excludeOrder)) && link.getOrders.contains(o) && link.promise.contains(id)
+
+		if game.goodTouch then
+			game.state.heldOrders.exists: o =>
+				game.isTouched(o) && isDupe(o)
+		else
+			game.state.hands(game.state.holderOf(excludeOrder)).exists(isDupe)
 
 	/** Returns true if the given identity is either basic trash or duplicated (see [[Player.isDuped]]).*/
 	def isTrash(game: Game, id: Identity, excludeOrder: Int) =
@@ -272,23 +273,27 @@ case class Player(
 
 		// -1 = not playable, -2 = playable and always kept, >=0 = playable with an inferred id
 		val idOrds = Array.fill(hand.length)(-1)
-		var certainIds = IdentitySet.empty
+		var certainOrds = FastBitSet.empty
 
 		loop(0, _ < hand.length, _ + 1): i =>
 			val order = hand(i)
-			if orderPlayable(game, order, excludeTrash = !thoughts(order).reset && excludeTrash && game.isTouched(order)) then
-				thoughts(order).id() match
+			val thought = thoughts(order)
+
+			if orderPlayable(game, order, excludeTrash = !thought.reset && excludeTrash && game.isTouched(order)) then
+				thought.id() match
 					case Some(id) =>
-						certainIds = certainIds.union(id)
+						certainOrds = certainOrds.incl(id.toOrd)
 						idOrds(i) = -2
 					case None =>
-						idOrds(i) = thoughts(order).id(infer = true).map(_.toOrd).getOrElse(-2)
+						idOrds(i) = thought.id(infer = true) match
+							case Some(id) => id.toOrd
+							case None => -2
 
 		// Exclude unknown cards if there is a duplicate that is fully known.
 		var unduplicatedPlays = List.empty[Int]
 		loop(hand.length - 1, _ >= 0, _ - 1): i =>
 			val ord = idOrds(i)
-			if ord == -2 || (ord >= 0 && !certainIds.contains(Identity.fromOrd(ord))) then
+			if ord == -2 || (ord >= 0 && !certainOrds.contains(ord)) then
 				unduplicatedPlays = hand(i) +: unduplicatedPlays
 
 		game.filterPlayables(this, playerIndex, unduplicatedPlays, assume)
@@ -474,7 +479,7 @@ case class Player(
 					!unpromisedOnly && orders.contains(order) && orders.size > unknownIds(state, id)
 
 				case Link.Unpromised(orders, ids) =>
-					orders.contains(order) && orders.size > ids.iter.summing(unknownIds(state, _))
+					orders.contains(order) && orders.size > ids.summing(unknownIds(state, _))
 
 				case _ => false
 
@@ -488,7 +493,7 @@ case class Player(
 					if orders.size > unknownIds(state, id) then acc.union(orders) else acc
 
 				case Link.Unpromised(orders, ids) =>
-					if orders.size > ids.iter.summing(unknownIds(state, _)) then acc.union(orders) else acc
+					if orders.size > ids.summing(unknownIds(state, _)) then acc.union(orders) else acc
 
 				case _ => acc
 

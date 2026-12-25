@@ -361,7 +361,7 @@ extension (p: Player)
 			// !thought.reset &&
 			game.meta(order).status != CardStatus.CalledToDiscard &&
 			!thought.id(symmetric = true).isDefined &&
-			thought.inferred.nonEmpty &&
+			thought.inferred.intersect(state.trashSet).nonEmpty &&
 			thought.possible.difference(state.trashSet).nonEmpty &&
 			game.isTouched(order)
 

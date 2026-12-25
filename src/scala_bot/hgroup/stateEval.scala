@@ -382,7 +382,7 @@ def _evalAction(game: HGroup, action: Action): Double =
 
 		case PlayAction(playerIndex, order, _) =>
 			val uniqueInfs = game.me.thoughts(order).possibilities.toList.filterNot: id =>
-				visibleFind(state, game.me, id, cond = (playerIndex, _) => playerIndex != state.ourPlayerIndex).exists(state.deck(_).clued)
+				visibleExists(state, game.me, id, cond = (playerIndex, order) => playerIndex != state.ourPlayerIndex && state.deck(order).clued)
 
 			uniqueInfs.foldLeftOpt(0.0): (value, id) =>
 				Log.highlight(Console.GREEN, s"playing ${state.logId(id)}")

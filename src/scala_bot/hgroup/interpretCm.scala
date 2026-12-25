@@ -14,9 +14,9 @@ def isTrashClue(prev: HGroup, game: HGroup, action: ClueAction, focus: Int): Boo
 		(clue.kind != ClueKind.Rank || state.variant.rankMods.exists(_.contains(VarMod.Deceptive)) || id.rank == clue.value) &&
 		!(
 			state.isBasicTrash(id) ||
-			visibleFind(state, common, id, excludeOrder = focus).nonEmpty ||
+			visibleExists(state, common, id, excludeOrder = focus) ||
 			// If we allow inferring, the card must have been clued before this clue
-			visibleFind(state, common, id, infer = true, excludeOrder = focus, cond = (_, o) => prev.isTouched(o) && game.me.thoughts(o).matches(id, assume = true)).nonEmpty ||
+			visibleExists(state, common, id, infer = true, excludeOrder = focus, cond = (_, o) => prev.isTouched(o) && game.me.thoughts(o).matches(id, assume = true)) ||
 			// Only touching 1 new card and stale
 			(game.level >= Level.Context && orders.count(!prev.state.deck(_).clued) == 1 && game.meta(focus).staleIds.contains(id))
 		)

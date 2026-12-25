@@ -74,8 +74,8 @@ case class State(
 
 	def withPlay(id: Identity) =
 		val newPlayable = id.next match
-			case Some(next) => playableSet.difference(id).union(next)
-			case None       => playableSet.difference(id)
+			case Some(next) if maxRanks(next.suitIndex) >= next.rank => playableSet.difference(id).union(next)
+			case _ => playableSet.difference(id)
 
 		copy(
 			playStacks = playStacks.updated(id.suitIndex, id.rank),

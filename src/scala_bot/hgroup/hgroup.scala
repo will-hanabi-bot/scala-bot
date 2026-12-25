@@ -99,6 +99,12 @@ case class HGroup(
 		val unknown1s = orders.filter(this.unknown1)
 		val next1 = this.next1(unknown1s)
 
+		val possibleGDtargets = unknown1s.dropWhile(this.meta(_).status != CardStatus.GentlemansDiscard)
+
+		lazy val missing1s = state.playStacks.zipWithIndex.collect:
+			case (0, suitIndex) => Identity(suitIndex, 1)
+		.filter(visibleFind(state, player, _, symmetric = true).forall(!state.deck(_).clued))
+
 		orders.filter: o =>
 			if this.meta(o).bluffed then
 				true
@@ -110,12 +116,14 @@ case class HGroup(
 					!meta(o).focused &&
 					state.deck(o).clued &&
 					state.hands(playerIndex).exists: o2 =>
+						o2 != o &&
 						meta(o2).focused &&
 						player.thoughts(o).inferred == player.thoughts(o2).inferred &&
 						state.deck(o).clues.forall(clue => state.deck(o2).clues.exists(_.isEq(clue)))
 
+				// An older finesse exists which could be swapped with this identity
 				val olderFinesseExists = state.hands(playerIndex).exists: o2 =>
-					// An older finesse exists which could be swapped with this identity
+					o2 != o &&
 					xmeta(o2).idUncertain &&
 					xmeta(o2).turnFinessed.exists(t2 => xmeta(o).turnFinessed.exists(_ > t2)) &&
 					xmeta(o2).finesseIds.exists(ids => player.thoughts(o).id(infer = true).exists(ids.contains))
@@ -128,8 +136,6 @@ case class HGroup(
 						wc.currConn.hidden && wc.connections.tail.exists(_.order == o) ||
 						wc.connections.tail.exists(c => c.order == o && c.hidden)
 					}
-
-				val possibleGDtargets = unknown1s.dropWhile(this.meta(_).status != CardStatus.GentlemansDiscard)
 
 				val ambiguous1 = unknown1s.nonEmpty && {
 					possibleGDtargets.length > 1 &&
@@ -144,14 +150,8 @@ case class HGroup(
 					!possibleGDtargets.headOption.contains(o) &&{
 						state.variant.pinkish ||
 						this.level < Level.BasicCM ||
-						state.playStacks.count(_ == 0) == 1 || {
-							val missing1s = state.playStacks.zipWithIndex.collect:
-								case (0, suitIndex) => Identity(suitIndex, 1)
-							.filter(visibleFind(state, player, _, symmetric = true).forall(!state.deck(_).clued))
-
-							val index1 = order1s(unknown1s).indexOf(o)
-							index1 >= missing1s.length
-						}
+						state.playStacks.count(_ == 0) == 1 ||
+						order1s(unknown1s).indexOf(o) >= missing1s.length
 					}
 
 				val potentialClandestine =
@@ -428,7 +428,7 @@ case class HGroup(
 			newlyClued.length > 1 &&
 			newlyClued.forall(state.inStartingHand)
 
-		val tempo5 = orders.find: o =>
+		lazy val tempo5 = orders.find: o =>
 			val poss = common.thoughts(o).possible.intersect(state.variant.touchPossibilities(clue))
 
 			prev.state.deck(o).clued &&
@@ -837,6 +837,22 @@ object HGroup:
 				hypothetical = updates.hypothetical.getOrElse(game.hypothetical),
 
 				xmeta = newXMeta
+			)
+
+		def withThought(game: HGroup, order: Int)(f: Thought => Thought) =
+			game.copy(common = game.common.withThought(order)(f))
+
+		def withState(game: HGroup)(f: State => State) =
+			game.copy(state = f(game.state))
+
+		def withId(game: HGroup, order: Int, id: Identity) =
+			val deck = game.state.deck
+
+			game.copy(
+				state = game.state.copy(deck =
+					deck.updated(order, deck(order).copy(identity = Some(id)))
+				),
+				deckIds = game.deckIds.updated(order, Some(id))
 			)
 
 		def blank(game: HGroup, keepDeck: Boolean) =
@@ -1285,7 +1301,7 @@ object HGroup:
 						state.remScore == 2 &&
 						(0 until state.variant.suits.length).exists: suitIndex =>
 							state.playStacks(suitIndex) == 3 &&
-							visibleFind(state, game.players(playerIndex), Identity(suitIndex, 4), cond = (p, _) => p != playerIndex).length == 1 &&
+							visibleFind(state, game.players(playerIndex), Identity(suitIndex, 4)).count(state.holderOf(_) != playerIndex) == 1 &&
 							state.hands(playerIndex).exists: o2 =>
 								o2 != o &&
 								game.players(playerIndex).thoughts(o2).matches(Identity(suitIndex, 5), infer = true)

@@ -1,6 +1,7 @@
 package scala_bot.utils
 
 import scala_bot.basics._
+import scala_bot.lib.FastBitSet
 
 /** A simple for loop. */
 inline def loop(
@@ -210,8 +211,63 @@ extension [A](seq: IndexedSeq[A])(using numeric: Numeric[A])
 			i += 1
 		sum
 
-/** Returns the orders of cards matching the given id that this player can see in anyone's hands. */
+private def visibleMatch(
+	player: Player,
+	id: Identity,
+	infer: Boolean,
+	symmetric: Boolean,
+	assume: Boolean,
+	excludeOrder: Int,
+	order: Int,
+	extraExclude: FastBitSet
+): Boolean =
+	order != excludeOrder &&
+	!extraExclude.contains(order) &&
+	player.thoughts(order).matches(id, infer, symmetric = symmetric, assume = assume)
+
+private def getExtraExclude(player: Player, excludeOrder: Int) =
+	if excludeOrder == -1 then FastBitSet.empty
+	else
+		var exclude = FastBitSet.empty
+		var rest = player.links
+
+		while rest.nonEmpty do
+			val link = rest.head
+			val orders = link.getOrders
+
+			if orders.contains(excludeOrder) then
+				exclude = exclude.union(orders)
+
+			rest = rest.tail
+
+		exclude
+
+/** Returns the orders of cards matching the given id, that this player can see in anyone's hands. */
 def visibleFind(
+	state: State,
+	player: Player,
+	id: Identity,
+	infer: Boolean = false,
+	symmetric: Boolean = false,
+	assume: Boolean = false,
+	excludeOrder: Int = -1
+): List[Int] =
+	val extraExclude = getExtraExclude(player, excludeOrder)
+	val orders = List.newBuilder[Int]
+
+	loop(0, _ < state.numPlayers, _ + 1): playerIndex =>
+		val hand = state.hands(playerIndex)
+		val playerSymmetric = symmetric || playerIndex == player.playerIndex
+
+		loop(0, _ < hand.length, _ + 1): i =>
+			val order = hand(i)
+			if visibleMatch(player, id, infer, playerSymmetric, assume, excludeOrder, order, extraExclude) then
+				orders += order
+
+	orders.result()
+
+/** Returns whether a card exists that matches the given id, that this player can see in anyone's hands. */
+def visibleExists(
 	state: State,
 	player: Player,
 	id: Identity,
@@ -220,21 +276,18 @@ def visibleFind(
 	assume: Boolean = false,
 	excludeOrder: Int = -1,
 	cond: (playerIndex: Int, order: Int) => Boolean = (_, _) => true
-) =
-	state.hands.zipWithIndex.flatMap: (hand, playerIndex) =>
-		hand.filter: order =>
-			order != excludeOrder &&
-			player.thoughts(order).matches(
-				id,
-				infer,
-				symmetric = symmetric || playerIndex == player.playerIndex,
-				assume = assume
-			) &&
-			!player.links.exists: l =>
-				val orders = l.getOrders
-				orders.contains(excludeOrder) && orders.contains(order)
-			&&
-			cond(playerIndex, order)
+): Boolean =
+	val extraExclude = getExtraExclude(player, excludeOrder)
+
+	loop(0, _ < state.numPlayers, _ + 1): playerIndex =>
+		val hand = state.hands(playerIndex)
+		val playerSymmetric = symmetric || playerIndex == player.playerIndex
+
+		loop(0, _ < hand.length, _ + 1): order =>
+			if visibleMatch(player, id, infer, playerSymmetric, assume, excludeOrder, order, extraExclude) && cond(playerIndex, order) then
+				return true
+
+	false
 
 /** Returns all player indices between the start (inclusive) and end (exclusive, or inclusive if `inclusive` is true) in play order. */
 def playersUntil(numPlayers: Int, start: Int, `end`: Int, inclusive: Boolean = false) =

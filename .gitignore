@@ -5,6 +5,7 @@
 .idea
 
 flamegraph.html
+merged.*
 
 .env
 seeds

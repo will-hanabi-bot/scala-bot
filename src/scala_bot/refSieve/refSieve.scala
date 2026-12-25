@@ -231,6 +231,22 @@ object RefSieve:
 				hypothetical = updates.hypothetical.getOrElse(game.hypothetical)
 			)
 
+		def withThought(game: RefSieve, order: Int)(f: Thought => Thought) =
+			game.copy(common = game.common.withThought(order)(f))
+
+		def withState(game: RefSieve)(f: State => State) =
+			game.copy(state = f(game.state))
+
+		def withId(game: RefSieve, order: Int, id: Identity) =
+			val deck = game.state.deck
+
+			game.copy(
+				state = game.state.copy(deck =
+					deck.updated(order, deck(order).copy(identity = Some(id)))
+				),
+				deckIds = game.deckIds.updated(order, Some(id))
+			)
+
 		def blank(game: RefSieve, keepDeck: Boolean) =
 			RefSieve(
 				tableID = game.tableID,

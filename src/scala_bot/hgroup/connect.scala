@@ -37,22 +37,29 @@ def findKnownConn(ctx: ClueContext, id: Identity, finalId: Identity, ignore: Fas
 	val ownPlay = if !opts.preferOwn then None else
 		var wcExists = false
 
+		lazy val waitingConnIds = game.waiting.foldLeft(IdentitySet.empty): (acc, wc) =>
+			val conn = wc.connections.find(!_.hidden).get
+			val valid =
+				conn.reacting != state.ourPlayerIndex &&
+				game.xmeta(conn.order).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex))
+
+			if valid then
+				acc.union(conn.ids)
+			else
+				acc
+
 		state.ourHand.find: o =>
 			!ignore.contains(o) &&
 			common.thoughts(o).possible.contains(id) &&
 			common.thoughts(o).inferred.forall: i =>
-				state.isPlayable(i) ||
-				game.waiting.exists: wc =>
-					val conn = wc.connections.find(!_.hidden).get
-					val valid =
-						i.prev.exists(conn.ids.contains) &&
-						conn.reacting != state.ourPlayerIndex &&
-						game.xmeta(conn.order).fStatus.contains(FStatus.PossiblyOn(state.ourPlayerIndex))
+				state.isPlayable(i) || {
+					val valid = i.prev.exists(waitingConnIds.contains)
 
 					if valid then
 						wcExists = true
 
 					valid
+				}
 			&& wcExists
 		.map: o =>
 			KnownConn(state.ourPlayerIndex, o, id)
@@ -82,22 +89,26 @@ def findKnownConn(ctx: ClueContext, id: Identity, finalId: Identity, ignore: Fas
 	if globallyKnown.isDefined then
 		return globallyKnown
 
-	val promised = state.heldOrders.findSome: o =>
-		if ignore.contains(o) || common.thoughts(o).inferred.difference(state.playableSet).nonEmpty then
-			None
-		else
-			val link = common.links.find: link =>
-				link.matchesP:
-					case Link.Promised(orders, i, _) => i == id && orders.contains(o)
-					case Link.Sarcastic(orders, i)   => i == id && orders.contains(o)
+	val promised = common.links.findSome: link =>
+		val matching = link.matchesP:
+			case Link.Promised(orders, i, _) => i == id
+			case Link.Sarcastic(orders, i)   => i == id
 
-			link.map: l =>
-				PlayableConn(state.holderOf(o), o, id, linked = l.getOrders.toList)
+		Option.when(matching):
+			val order = link.getOrders.head
+			PlayableConn(state.holderOf(order), order, id, linked = link.getOrders.toList)
 
 	if promised.isDefined then
 		return promised
 
 	// Log.info(s"finding known ${state.logId(id)} ${ignore.fmt} ${common.linkedOrders(state)} $findOwn")
+
+	lazy val hypoPlayIds = common.hypoPlays.foldLeft(IdentitySet.empty): (acc, o) =>
+		game.common.thoughts(o).id(infer = true).fold(acc): i =>
+			if state.deck(o).matches(i, assume = true) then
+				acc.union(i)
+			else
+				acc
 
 	def validPlayable(playerIndex: Int, order: Int) =
 		!ignore.contains(order) &&
@@ -110,13 +121,9 @@ def findKnownConn(ctx: ClueContext, id: Identity, finalId: Identity, ignore: Fas
 				!common.isLinked(state, order, unpromisedOnly = true) && {
 					val poss = common.thoughts(order).possibilities.difference(state.trashSet)
 
-					poss.nonEmpty && poss.forall: i =>
-						state.isPlayable(i) ||
+					poss.nonEmpty && poss.difference(state.playableSet).forall: i =>
 						(state.playStacks(i.suitIndex) + 1 until i.rank).forall: rank =>
-							val id = Identity(i.suitIndex, rank)
-							common.hypoPlays.exists: o =>
-								game.common.thoughts(o).matches(id, infer = true) &&
-								state.deck(o).matches(id, assume = true)
+							hypoPlayIds.contains(Identity(i.suitIndex, rank))
 				}
 			}
 		} &&
@@ -143,13 +150,13 @@ def findKnownConn(ctx: ClueContext, id: Identity, finalId: Identity, ignore: Fas
 	if playable.isDefined then
 		return playable
 
-	val playLinked = state.heldOrders.findSome: o =>
+	val playLinked = common.playLinks.findSome: link =>
+		val o = link.target
 		val playerIndex = state.holderOf(o)
 		val play =
 			!ignore.contains(o) &&
 			playerIndex != giver &&
 			state.deck(o).clued &&
-			common.playLinks.exists(_.target == o) &&
 			common.thoughts(o).inferred.contains(id) &&
 			state.deck(o).matches(id, assume = game.allowFindOwn && findOwn)
 
@@ -231,6 +238,10 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 	// Need to use 'game' to exclude non-omni cards after a colour clue
 	// But we also can't use newly clued cards
 	val prompt = game.common.findPrompt(game, reacting, id, connected, ignore.union(state.hands(reacting).filter(!prev.state.deck(_).clued)))
+
+	if !opts.forTrashFinesse && prompt.exists(!rainbowMismatch(prev, game, action, id, _)) then
+		return tryPrompt(prompt.get)
+
 	// Need to use 'game' to exclude newly clued cards
 	val potentialFinesse = game.findFinesseId(
 		reacting,
@@ -239,9 +250,6 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 		ignore,
 		overrideLayer = opts.insertingInto.exists(_.exists(prev.state.hands(reacting).contains))
 	)
-
-	if !opts.forTrashFinesse && prompt.exists(!rainbowMismatch(prev, game, action, id, _)) then
-		return tryPrompt(prompt.get)
 
 	// Try prompting a wrongly-ranked pink card
 	val tryPinkPrompt = state.variant.pinkish &&
