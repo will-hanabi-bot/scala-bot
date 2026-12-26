@@ -217,11 +217,11 @@ extension[G <: Game](game: G)
 
 	def withMove(interp: Interp, overwrite: Boolean = false)(using ops: GameOps[G]): G =
 		if !overwrite then
-			if game.moveHistory.length == game.state.actionList.count(_.exists(_.isPlayerAction)) then
+			if game.moveHistory.length == game.state.numPlayerActions then
 				throw new Error(s"trying to add move $interp to full move history (${game.moveHistory})")
 			else
 				ops.copyWith(game, GameUpdates(moveHistory = Some(game.moveHistory :+ interp)))
-		else if game.moveHistory.length < game.state.actionList.count(_.exists(_.isPlayerAction)) then
+		else if game.moveHistory.length < game.state.numPlayerActions then
 			ops.copyWith(game, GameUpdates(moveHistory = Some(game.moveHistory :+ interp)))
 		else
 			ops.copyWith(game, GameUpdates(moveHistory = Some(game.moveHistory.updated(game.moveHistory.length - 1, interp))))
@@ -233,12 +233,12 @@ extension[G <: Game](game: G)
 		if state.actionList.length < state.turnCount then
 			throw new IllegalStateException(s"Turn count ${state.turnCount}, actionList ${state.actionList.length} ${state.actionList}")
 
-		if action.isPlayerAction && game.moveHistory.length != game.state.actionList.count(_.exists(_.isPlayerAction)) then
+		if action.isPlayerAction && game.moveHistory.length != game.state.numPlayerActions then
 			println(s"failed, printing ${game.moveHistory}")
 			println(game.state.actionList.mkString("\n"))
-			throw new Error(s"trying to simulate ${action.fmt(state)}: expected move history (${game.moveHistory.length}) to be equal to action list (${game.state.actionList.count(_.exists(_.isPlayerAction))})!")
+			throw new Error(s"trying to simulate ${action.fmt(state)}: expected move history (${game.moveHistory.length}) to be equal to action list (${game.state.numPlayerActions})!")
 
-		val newGame = withState(_.copy(actionList = addAction(state.actionList, action, state.turnCount)))
+		val newGame = withState(_.addAction(action))
 
 		action match
 			case clue: ClueAction =>
@@ -335,8 +335,7 @@ extension[G <: Game](game: G)
 		// Log.info(s"----- SIMULATING CLUE ${action.fmt(game.state)} -----")
 
 		val hypoGame = ops.copyWith(game, GameUpdates(catchup = Some(true)))
-			.withState(s => s.copy(
-				actionList = addAction(s.actionList, action, s.turnCount),
+			.withState(s => s.addAction(action).copy(
 				clueTokens = s.clueTokens + (if free then 1 else 0)
 			))
 			.handleClue(game, action)
@@ -501,7 +500,7 @@ extension[G <: Game](game: G)
 				val perform = g.takeAction.unsafeRunSync().fmt(g, accordingTo = Some(g.me))
 				Log.highlight(Console.BLUE, s"Suggested action: $perform")
 				g
-			.withState(_.copy(actionList = actions))
+			.withState(_.copy(actionList = actions, numPlayerActions = actions.count(_.exists(_.isPlayerAction))))
 
 	def analyze(using ops: GameOps[G], runtime: IORuntime) =
 		val blank = ops.blank(game, keepDeck = false)

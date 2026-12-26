@@ -221,26 +221,6 @@ object Action:
 			case _ =>
 				PlayAction(playerIndex, order, None)
 
-/** Returns an updated action list after trying to insert the action on the specified turn.
-  * Does nothing if that turn already contains the action.
-  *
-  * @param actionList The existing list of actions.
-  * @param action The action to insert.
-  * @param turn The turn to insert the action on.
-  * @throws IndexOutOfBoundsException If the action list is too short for the turn provided.
-  */
-def addAction(actionList: Vector[List[Action]], action: Action, turn: Int) =
-	if turn < actionList.size then
-		if actionList(turn).contains(action) then
-			Log.error(s"Action $action already exists in turn $turn")
-			actionList
-		else
-			actionList.updated(turn, actionList(turn) :+ action)
-	else if turn == actionList.size then
-		actionList :+ List(action)
-	else
-		throw new IndexOutOfBoundsException(s"Attempted to add action to turn $turn, but action list had size ${actionList.size}")
-
 /** A game action to be taken by a user and sent to hanab.live.
   * This is different from an [[Action]], which is a game action sent by hanab.live to describe the game state.
   *

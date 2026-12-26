@@ -62,16 +62,14 @@ def setup[G <: Game](
 							.flatMap((stack, suitIndex) => (1 to stack).map(Identity(suitIndex, _)))
 							.foldLeft(g.state.baseCount)((acc, id) => acc.updated(id.toOrd, acc(id.toOrd) + 1))
 					)),
-					players = Some(g.players.map(p => p.copy(
-						hypoStacks = stacks,
+					players = Some(g.players.map(p => p.withHypoStacks(stacks).copy(
 						certainMap = stacks.zipWithIndex
 							.flatMap((stack, suitIndex) => (1 to stack).map(Identity(suitIndex, _)))
 							.zipWithIndex
 							.foldLeft(p.certainMap):
 								case (acc, (id, i)) => acc.updated(id.toOrd, acc(id.toOrd).update(63 - i, unknownTo = -1))
 					))),
-					common = Some(g.common.copy(
-						hypoStacks = stacks,
+					common = Some(g.common.withHypoStacks(stacks).copy(
 						certainMap = stacks.zipWithIndex
 							.flatMap((stack, suitIndex) => (1 to stack).map(Identity(suitIndex, _)))
 							.zipWithIndex

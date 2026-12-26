@@ -3,6 +3,9 @@ package scala_bot.utils
 import scala_bot.basics._
 import scala_bot.lib.FastBitSet
 
+final class Lazy[A](init: => A):
+	lazy val value: A = init
+
 /** A simple for loop. */
 inline def loop(
 	inline start: Int,
@@ -283,7 +286,8 @@ def visibleExists(
 		val hand = state.hands(playerIndex)
 		val playerSymmetric = symmetric || playerIndex == player.playerIndex
 
-		loop(0, _ < hand.length, _ + 1): order =>
+		loop(0, _ < hand.length, _ + 1): i =>
+			val order = hand(i)
 			if visibleMatch(player, id, infer, playerSymmetric, assume, excludeOrder, order, extraExclude) && cond(playerIndex, order) then
 				return true
 

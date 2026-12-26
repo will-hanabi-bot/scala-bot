@@ -99,6 +99,7 @@ case class Variant(
 	def idTouched(id: Identity, clue: ClueLike): Boolean =
 		val Identity(suitIndex, rank) = id
 		val suit = suits(suitIndex)
+		val mods = rankMods(rank)
 
 		if clue.kind == ClueKind.Colour then
 			if suit.rainbowish then
@@ -107,16 +108,16 @@ case class Variant(
 			if suit.whitish then
 				return false
 
-			if rankMods(rank).contains(VarMod.Rainbowish) then
+			if mods.contains(VarMod.Rainbowish) then
 				return true
 
-			if rankMods(rank).contains(VarMod.Whitish) then
+			if mods.contains(VarMod.Whitish) then
 				return false
 
 			if suit.prism then
 				return ((rank - 1) % colourableSuits.length) == clue.value
 
-			suits(suitIndex) == colourableSuits(clue.value)
+			suit == colourableSuits(clue.value)
 		else
 			if suit.pinkish then
 				return true
@@ -124,13 +125,13 @@ case class Variant(
 			if suit.brownish then
 				return false
 
-			if rankMods(rank).contains(VarMod.Pinkish) then
+			if mods.contains(VarMod.Pinkish) then
 				return rank != clue.value
 
-			if rankMods(rank).contains(VarMod.Brownish) then
+			if mods.contains(VarMod.Brownish) then
 				return false
 
-			if rankMods(rank).contains(VarMod.Deceptive) then
+			if mods.contains(VarMod.Deceptive) then
 				return (suitIndex % 4) + (if rank == 1 then 2 else 1) == clue.value
 
 			rank == clue.value

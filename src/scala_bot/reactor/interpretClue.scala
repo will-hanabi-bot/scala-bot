@@ -31,9 +31,7 @@ def interpretStable(prev: Reactor, game: Reactor, action: ClueAction, stall: Boo
 	val bob = game.state.nextPlayerIndex(giver)
 
 	lazy val reactiveGame =
-		val hypoGame = prev.withState(s => s.copy(
-			actionList = addAction(s.actionList, action, s.turnCount)
-		))
+		val hypoGame = prev.withState(_.addAction(action))
 		.onClue(action)
 		.elim()
 

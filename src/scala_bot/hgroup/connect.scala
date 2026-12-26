@@ -343,7 +343,7 @@ def findUnknownConnecting(ctx: ClueContext, reacting: Int, id: Identity, connect
 					case Some(f) => Right(newConnected.incl(f))
 
 			if newConnected.isEmpty then None else
-				game.findFinesseId(reacting, id, newConnected, ignore, overrideLayer = opts.insertingInto.exists(_.exists(prev.state.hands(reacting).contains)))
+				game.findFinesseId(reacting, id, newConnected, ignore, overrideLayer = insertOrders.exists(prev.state.hands(reacting).contains))
 		else
 			potentialFinesse
 

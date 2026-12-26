@@ -48,15 +48,20 @@ case class Identity(suitIndex: Int, rank: Int) extends Identifiable:
 
 object Identity:
 	/** Converts an ordinal to an identity.
-	  * @throws IllegalArgumentException If the ordinal is out of range to be converted.
+	  * @throws ArrayIndexOutOfBoundsException If the ordinal is out of range to be converted.
 	 */
-	inline def fromOrd(ord: Int): Identity =
-		if ord >= 0 && ord < 40 then
+	val fromOrd =
+		val ids = new Array[Identity](40)
+		var ord = 0
+		while (ord < 40) do
 			val suitIndex = ord / 5
 			val rank = (ord % 5) + 1
-			Identity(suitIndex, rank)
-		else
-			throw new IllegalArgumentException(s"Couldn't convert ordinal $ord to identity!")
+			ids(ord) = Identity(suitIndex, rank)
+			ord += 1
+		ids
+
+	inline def ord(suitIndex: Int, rank: Int) =
+		suitIndex * 5 + (rank - 1)
 
 /** The conventional status of the card (e.g. chop moved, called to discard). */
 enum CardStatus:

@@ -105,8 +105,9 @@ extension (p: Player)
 		val res = CardElimResult(p)
 		var eliminated = IdentitySet.empty
 
-		ids.foreach: id =>
-			if p.possibleMap(id.toOrd).nonEmpty && res.player.certainMap(id.toOrd).size == state.cardCount(id.toOrd) then
+		ids.foreachOrd: ord =>
+			if p.possibleMap(ord).nonEmpty && res.player.certainMap(ord).size == state.cardCount(ord) then
+				val id = Identity.fromOrd(ord)
 				val innerResult = res.player.updateMap(state, id, FastBitSet.empty)
 
 				res.merge(innerResult)
@@ -172,13 +173,13 @@ extension (p: Player)
 				groups(ord) = groups(ord).incl(o)
 				groupIds = groupIds.union(id.get)
 
-		groupIds.foreach: id =>
-			val group = groups(id.toOrd)
-			val certains = res.player.certainMap(id.toOrd).toFastBitSet.difference(group).size
+		groupIds.foreachOrd: ord =>
+			val group = groups(ord)
+			val certains = res.player.certainMap(ord).toFastBitSet.difference(group).size
 
-			if group.size == state.cardCount(id.toOrd) - certains then
+			if group.size == state.cardCount(ord) - certains then
 				val excludeOrders = group.foldLeft(group)((a, o) => a.union(state.hands(state.holderOf(o))))
-				val innerResult = res.player.updateMap(state, id, excludeOrders)
+				val innerResult = res.player.updateMap(state, Identity.fromOrd(ord), excludeOrders)
 				res.merge(innerResult)
 
 		// Now elim all the cards outside of this entry
@@ -196,9 +197,9 @@ extension (p: Player)
 		contained: FastBitSet = FastBitSet.empty,
 		holders: FastBitSet = FastBitSet.empty,
 		accIds: IdentitySet = IdentitySet.empty,
+		multiplicity: Int = 0,
 		certains: FastBitSet = FastBitSet.empty
 	): CardElimResult =
-		val multiplicity = state.multiplicity(accIds)
 		val impossibleMultiplicity = multiplicity - certains.size > contained.size + remaining.size
 
 		val res = CardElimResult(p)
@@ -219,28 +220,29 @@ extension (p: Player)
 			// Check all remaining subsets that contain the next item
 			val order = remaining.head
 			val newAccIds = accIds.union(res.player.thoughts(order).possible)
+			val delta = res.player.thoughts(order).possible.difference(accIds)
 
 			val nextContained = contained.incl(order)
 			val nextCertains =
-				val delta = res.player.thoughts(order).possible.difference(accIds)
-
 				val allCertains = if delta.isEmpty then
 					certains
 				else
 					var mCertains = certains
-					delta.foreach: id =>
-						mCertains = mCertains.union(res.player.certainMap(id.toOrd).toFastBitSet)
+					delta.foreachOrd: ord =>
+						mCertains = mCertains.union(res.player.certainMap(ord).toFastBitSet)
 					mCertains
 
 				allCertains.difference(nextContained)
 
+			val nextMultiplicity = multiplicity + state.multiplicity(delta)
+
 			val nextHolders = holders.incl(state.holderOf(order))
-			val innerResult = res.player.crossElim(state, remaining.excl(order), nextContained, nextHolders, newAccIds, nextCertains)
+			val innerResult = res.player.crossElim(state, remaining.excl(order), nextContained, nextHolders, newAccIds, nextMultiplicity, nextCertains)
 
 			res.merge(innerResult)
 
 			if !innerResult.changed then
-				res.merge(res.player.crossElim(state, remaining.excl(order), contained, holders, accIds, certains))
+				res.merge(res.player.crossElim(state, remaining.excl(order), contained, holders, accIds, nextMultiplicity, certains))
 			res
 
 	private def generateMaps(state: State): (Array[FastBitSet], Array[CertainMapEntry]) =
@@ -253,8 +255,8 @@ extension (p: Player)
 				val order = state.hands(playerIndex)(i)
 				val thought = p.thoughts(order)
 
-				thought.possible.foreach: id =>
-					possibleMap(id.toOrd) = possibleMap(id.toOrd).incl(order)
+				thought.possible.foreachOrd: ord =>
+					possibleMap(ord) = possibleMap(ord).incl(order)
 
 				thought.id(symmetric = p.isCommon) match
 					case Some(id) =>
@@ -277,7 +279,7 @@ extension (p: Player)
 		loop(0, _ < state.variant.suits.length, _ + 1): suitIndex =>
 			loop(0, _ < state.discardStacks(suitIndex).length, _ + 1): rank =>
 				val discarded = state.discardStacks(suitIndex)(rank)
-				val ord = Identity(suitIndex, rank + 1).toOrd
+				val ord = Identity.ord(suitIndex, rank + 1)
 
 				loop(0, _ < discarded.length, _ + 1): i =>
 					val order =
@@ -292,7 +294,7 @@ extension (p: Player)
 					certainMap(ord) = certainMap(ord).update(order, unknownTo = -1)
 
 			loop(1, _ <= state.playStacks(suitIndex), _ + 1): rank =>
-				val ord = Identity(suitIndex, rank).toOrd
+				val ord = Identity.ord(suitIndex, rank)
 				certainMap(ord) = certainMap(ord).update(getNextFreeOrder(), unknownTo = -1)
 
 		(possibleMap, certainMap)
@@ -326,6 +328,7 @@ extension (p: Player)
 				val possible = thought.possible
 
 				val canCrossElim = possible.length > 1 &&
+					possible.length <= 9 &&
 					// possible.difference(state.trashSet).nonEmpty &&
 					state.multiplicity(possible) <= 9
 
@@ -334,9 +337,13 @@ extension (p: Player)
 
 		var candidates = crossElimCandidates.filter: order =>
 			val thought = newPlayer.thoughts(order)
-			val certains = thought.possible.summing: id =>
-				certainMap(id.toOrd).size
+			val certains =
+				var sum = 0
+				thought.possible.foreachOrd: ord =>
+					sum += certainMap(ord).size
+				sum
 
+			thought.possible.length - certains <= Math.min(9, crossElimCandidates.size) &&
 			state.multiplicity(thought.possible) - certains <= Math.min(9, crossElimCandidates.size)
 
 		var changed = true
