@@ -91,9 +91,11 @@ case class HGroup(
 	xmeta: Vector[XConvData] = Vector(),
 
 	allowFindOwn: Boolean = true,
-	assumePlays: Boolean = true
+	assumePlays: Boolean = true,
+	mode2p: Boolean = false
 ) extends Game:
 	val goodTouch = true
+	val conv2pOn = mode2p && state.numPlayers == 2
 
 	override def filterPlayables(player: Player, playerIndex: Int, orders: Seq[Int], assume: Boolean = true) =
 		val unknown1s = orders.filter(this.unknown1)
@@ -785,7 +787,8 @@ object HGroup:
 		state: State,
 		inProgress: Boolean,
 		t: (players: Vector[Player], common: Player),
-		level: Int
+		level: Int,
+		mode2p: Boolean
 	): HGroup =
 	HGroup(
 		tableID = tableID,
@@ -799,11 +802,12 @@ object HGroup:
 		lastActions = Vector.fill(state.numPlayers)(None),
 		importantFinesse = Vector.fill(state.numPlayers)(false),
 		savedCtx = Vector.fill(state.numPlayers)(None),
-		level = level
+		level = level,
+		mode2p = mode2p
 	)
 
-	def apply(tableID: Int, state: State, inProgress: Boolean, level: Int) =
-		init(tableID, state, inProgress, genPlayers(state), level)
+	def apply(tableID: Int, state: State, inProgress: Boolean, level: Int, mode2p: Boolean) =
+		init(tableID, state, inProgress, genPlayers(state), level, mode2p)
 
 	given GameOps[HGroup] with
 		def copyWith(game: HGroup, updates: GameUpdates) =
@@ -871,7 +875,9 @@ object HGroup:
 				lastActions = Vector.fill(game.state.numPlayers)(None),
 				importantFinesse = Vector.fill(game.state.numPlayers)(false),
 				savedCtx = Vector.fill(game.state.numPlayers)(None),
-				xmeta = Vector.fill(game.base._2.length)(XConvData())
+				xmeta = Vector.fill(game.base._2.length)(XConvData()),
+
+				mode2p = game.mode2p
 			)
 
 		def interpretClue(prev: HGroup, game: HGroup, action: ClueAction): HGroup =
@@ -1393,6 +1399,6 @@ object HGroup:
 				hypothetical = orig.hypothetical
 			)
 
-	def atLevel(level: Int) =
+	def atLevel(level: Int, mode2p: Boolean = false) =
 		(tableID: Int, state: State, inProgress: Boolean) =>
-			HGroup(tableID, state, inProgress, level)
+			HGroup(tableID, state, inProgress, level, mode2p)

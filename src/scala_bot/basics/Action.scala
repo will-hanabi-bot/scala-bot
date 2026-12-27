@@ -1,7 +1,5 @@
 package scala_bot.basics
 
-import scala_bot.logger.Log
-
 /** A game action (e.g. ClueAction, TurnAction) sent from hanab.live as part of the game state.
   * This is different from a [[PerformAction]], which describes an action taken by a player to send to hanab.live.
   */

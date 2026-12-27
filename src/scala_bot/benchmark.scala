@@ -49,9 +49,9 @@ def benchmark(args: String*) =
 			val (states, shuffledDeck) = gameData(j)
 
 			val GameSummary(score, result, actions, notes) = convention match
-				case Convention.Reactor       => simulateGame(states.map(Reactor(0, _, inProgress = false)), shuffledDeck)
-				case Convention.RefSieve      => simulateGame(states.map(RefSieve(0, _, inProgress = false)), shuffledDeck)
-				case Convention.HGroup(level) => simulateGame(states.map(HGroup(0, _, inProgress = false, level)), shuffledDeck)
+				case Convention.Reactor               => simulateGame(states.map(Reactor(0, _, inProgress = false)), shuffledDeck)
+				case Convention.RefSieve              => simulateGame(states.map(RefSieve(0, _, inProgress = false)), shuffledDeck)
+				case Convention.HGroup(level, mode2p) => simulateGame(states.map(HGroup(0, _, inProgress = false, level, mode2p)), shuffledDeck)
 
 		if i >= warmup then
 			sumTimes = sumTimes + start.until(Instant.now()).toMillis()

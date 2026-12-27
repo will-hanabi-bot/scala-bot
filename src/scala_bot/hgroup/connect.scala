@@ -657,7 +657,16 @@ def connect(ctx: ClueContext, id: Identity, looksDirect: Boolean, thinksStall: F
 					insertingInto = opts.insertingInto.orElse(conns.collectFirst { case c: PlayableConn if c.insertingInto.isDefined => c.insertingInto.get })
 				)
 
-				if !forTrashFinesse && connections.isEmpty && ignoreKnown.isEmpty && conns.exists(_.isPossiblyBluff) && isIntermediateBluffTarget(prev, game, action, id, focus) then
+				val validAltBluff =
+					!forTrashFinesse &&
+					connections.isEmpty &&
+					ignoreKnown.isEmpty && {
+						isIntermediateBluffTarget(prev, game, action, id, focus) ||
+						validFillInBluff(prev, game, focus)
+					} &&
+					conns.exists(_.isPossiblyBluff)
+
+				if validAltBluff then
 					List((Right(conns), true))
 				else
 					loop(newGame, nextRank + 1, connections ++ conns, newConnCtx, newOpts)
