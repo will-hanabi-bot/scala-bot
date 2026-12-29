@@ -1,4 +1,4 @@
-LATEST_VER=1.5.3
+LATEST_VER=1.6.0
 JVM_OPTS=-Xms128m -Xmx192m -Xss256k -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=64m -XX:+UseSerialGC
 NATIVE_IMAGE=
 ASYNC_PROFILER=
@@ -13,4 +13,4 @@ start:
 	java $(JVM_OPTS) -jar scala-bot-$(LATEST_VER).jar index=$(INDEX)
 
 flamegraph:
-	scala-cli --java-opt "-agentpath:$(ASYNC_PROFILER)=start,event=cpu,file=flamegraph.html" . --main-class scala_bot.selfPlay -- games=200
+	scala-cli --java-opt -agentpath:$(ASYNC_PROFILER)=start,event=cpu,file=flamegraph.html . --main-class scala_bot.benchmark -- games=15 repetitions=3 warmup=1

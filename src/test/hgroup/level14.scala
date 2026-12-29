@@ -1130,7 +1130,7 @@ class TrashFinesse extends munit.FunSuite:
 			starting = Donald
 		)
 		.tap: g =>
-			assert(g.inEndgame)
+			assert(g.inEndgamePace)
 		.pipe(takeTurn("Donald clues 1 to Cathy"))
 
 		hasStatus(game, Bob, 1, CardStatus.Finessed)

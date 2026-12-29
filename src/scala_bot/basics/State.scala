@@ -19,7 +19,6 @@ case class State(
 	baseCount: Vector[Int],
 
 	variant: Variant,
-	allIds: IdentitySet,
 	playableSet: IdentitySet,
 	criticalSet: IdentitySet,
 	trashSet: IdentitySet,
@@ -34,8 +33,11 @@ case class State(
 
 	ourPlayerIndex: Int,
 	actionList: Vector[List[Action]] = Vector(),
+	numPlayerActions: Int = 0,
 	currentPlayerIndex: Int = 0
 ):
+	inline def allIds = variant.allIds
+
 	def withDiscard(id: Identity, order: Int) =
 		val Identity(suitIndex, rank) = id
 		val ord = id.toOrd
@@ -73,8 +75,8 @@ case class State(
 
 	def withPlay(id: Identity) =
 		val newPlayable = id.next match
-			case Some(next) => playableSet.difference(id).union(next)
-			case None       => playableSet.difference(id)
+			case Some(next) if maxRanks(next.suitIndex) >= next.rank => playableSet.difference(id).union(next)
+			case _ => playableSet.difference(id)
 
 		copy(
 			playStacks = playStacks.updated(id.suitIndex, id.rank),
@@ -82,6 +84,31 @@ case class State(
 			playableSet = newPlayable,
 			trashSet = trashSet.union(id)
 		).when(_ => id.rank == 5)(_.regainClue)
+
+	/** Returns an updated state after trying to insert the action on the specified turn.
+	  * Does nothing if that turn already contains the action.
+	  *
+	  * @param actionList The existing list of actions.
+	  * @param action The action to insert.
+	  * @throws IndexOutOfBoundsException If the action list is too short for the turn provided.
+	  */
+	def addAction(action: Action) =
+		if turnCount < actionList.size then
+			if actionList(turnCount).contains(action) then
+				// Log.error(s"Action $action already exists in turn $turn")
+				this
+			else
+				copy(
+					actionList = actionList.updated(turnCount, actionList(turnCount) :+ action),
+					numPlayerActions = numPlayerActions + (if action.isPlayerAction then 1 else 0)
+				)
+		else if turnCount == actionList.size then
+			copy(
+				actionList = actionList :+ List(action),
+				numPlayerActions = numPlayerActions + (if action.isPlayerAction then 1 else 0)
+			)
+		else
+			throw new IndexOutOfBoundsException(s"Attempted to add action to turn $turnCount, but action list had size ${actionList.size}")
 
 	def tryPlay(id: Identity) =
 		if isPlayable(id) then withPlay(id) else this
@@ -270,7 +297,6 @@ object State:
 			baseCount = Vector.fill(variant.suits.length * 5)(0),
 
 			variant = variant,
-			allIds = IdentitySet.from(variant.allIds),
 			playableSet = playableSet,
 			criticalSet = criticalSet,
 			trashSet = IdentitySet.empty,
