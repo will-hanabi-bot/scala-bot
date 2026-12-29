@@ -168,7 +168,6 @@ class Stale1s extends munit.FunSuite:
 		// Bob had PTD on Alice, so Alice's 1s are not stale.
 		assertEquals(game.common.thinksPlayables(game, Alice.ordinal), Vector(game.state.hands(Alice.ordinal)(2), game.state.hands(Alice.ordinal)(3)))
 		assertEquals(game.common.thinksTrash(game, Alice.ordinal), Vector.empty)
-
 	test("clears staleness when a player later discards a blocking 1"):
 		val game = setup(HGroup.atLevel(12), Vector(
 			Vector("xx", "xx", "xx", "xx"),

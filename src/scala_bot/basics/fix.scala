@@ -89,7 +89,7 @@ def distributionClue(prev: Game, game: Game, action: ClueAction, focus: Int): Op
 	val ClueAction(_, receiver, orders, clue) = action
 	val thought = game.common.thoughts(focus)
 
-	if orders.forall(prev.state.deck(_).clued) || (!game.inEndgame && state.remScore > state.variant.suits.length) then
+	if orders.forall(prev.state.deck(_).clued) || !game.inEndgamePace then
 		return None
 
 	if state.deck(focus).id().exists(state.isBasicTrash) then
