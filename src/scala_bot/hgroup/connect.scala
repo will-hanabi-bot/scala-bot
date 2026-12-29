@@ -601,7 +601,7 @@ def connect(ctx: ClueContext, id: Identity, looksDirect: Boolean, thinksStall: F
 						if playableIds.isEmpty then None else
 							Log.highlight(Console.CYAN, s"playable conn ($order) is known to not match in the future, finding again")
 							val unknown = findSingleConn(newCtx, playerIndex, nextId, stepConnCtx.copy(connected = stepConnCtx.connected.incl(order)), ownOpts)
-							unknown.map(c.copy(id = playableIds.head) +: _)
+							unknown.map(c.copy(id = playableIds.head, linked = List(order)) +: _)
 					else
 						Some(List(c))
 				case Some(conn) => Some(List(conn))
