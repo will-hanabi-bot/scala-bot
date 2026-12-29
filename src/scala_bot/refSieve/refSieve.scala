@@ -231,6 +231,22 @@ object RefSieve:
 				hypothetical = updates.hypothetical.getOrElse(game.hypothetical)
 			)
 
+		def withThought(game: RefSieve, order: Int)(f: Thought => Thought) =
+			game.copy(common = game.common.withThought(order)(f))
+
+		def withState(game: RefSieve)(f: State => State) =
+			game.copy(state = f(game.state))
+
+		def withId(game: RefSieve, order: Int, id: Identity) =
+			val deck = game.state.deck
+
+			game.copy(
+				state = game.state.copy(deck =
+					deck.updated(order, deck(order).copy(identity = Some(id)))
+				),
+				deckIds = game.deckIds.updated(order, Some(id))
+			)
+
 		def blank(game: RefSieve, keepDeck: Boolean) =
 			RefSieve(
 				tableID = game.tableID,
@@ -298,7 +314,7 @@ object RefSieve:
 			val prevLoaded = prev.common.thinksLoaded(prev, receiver)
 			val stalling = prev.common.thinksLocked(prev, giver) || prev.state.clueTokens == 8
 
-			val noInfo = state.numPlayers == 2 && !stalling && !game.inEndgame && orders.forall: o =>
+			val noInfo = state.numPlayers == 2 && !stalling && !game.inEndgamePace && orders.forall: o =>
 				prev.common.thoughts(o).possible == game.common.thoughts(o).possible
 
 			if noInfo then

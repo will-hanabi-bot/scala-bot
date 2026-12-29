@@ -307,13 +307,14 @@ def valid1ClueScream(game: HGroup, bob: Int) =
 		hypo.common.thinksLocked(hypo, bob)
 
 enum SdcmInterp:
-	case Scream, Shout, Generation, Tocm
+	case Scream, Shout, Generation, Tocm, Mistake
 
 	def toDcStatus: DcStatus = this match
 		case Scream     => DcStatus.Scream
 		case Shout      => DcStatus.Shout
 		case Generation => DcStatus.Generation
 		case Tocm       => DcStatus.None
+		case Mistake    => throw new Error("can't convert mistake to dc status!")
 
 private def checkSdcm(prev: HGroup, game: Game, action: DiscardAction): Option[SdcmInterp] =
 	val (common, state) = (prev.common, prev.state)
@@ -323,16 +324,26 @@ private def checkSdcm(prev: HGroup, game: Game, action: DiscardAction): Option[S
 
 	val chop = prev.chop(playerIndex)
 
-	val scream =
-		chop.contains(order) && {
+	val (scream, mistake) =
+		val unusual = chop.contains(order) && {
 			common.thinksPlayables(prev, playerIndex).nonEmpty ||
 			common.thinksTrash(prev, playerIndex).exists(state.deck(_).clued)
-		} &&
-		{
+		}
+
+		val validScream =
 			state.numPlayers == 2 ||		// allow high-clue screams in 2p
 			state.clueTokens == 0 ||
 			(state.clueTokens == 1 && valid1ClueScream(prev, bob))
-		}
+
+		if !unusual then
+			(false, false)
+		else if validScream then
+			(true, false)
+		else
+			(false, true)
+
+	if mistake then
+		return Some(SdcmInterp.Mistake)
 
 	val shout =
 		prev.isSaved(order) &&
@@ -375,78 +386,79 @@ def interpretSdcm(ctx: DiscardContext): Option[HGroup] =
 	val state = game.state
 	val DiscardAction(playerIndex, order, id, failed) = action
 
-	if game.inEndgame || (state.remScore < state.variant.suits.length && prev.state.canClue) || failed || prev.meta(order).status == CardStatus.GDInverted then
+	if game.inEndgamePace || (state.remScore < state.variant.suits.length && prev.state.canClue) || failed || prev.meta(order).status == CardStatus.GDInverted then
 		return None
 
 	val bob = state.nextPlayerIndex(playerIndex)
 
+	lazy val mistakeGame = game.copy(dcStatus = DcStatus.None)
+		.checkDDA(playerIndex, id)
+		.withMove(DiscardInterp.Mistake)
+
 	checkSdcm(prev, game, action).flatMap: interp =>
-		val index = prev.common.thinksTrash(prev, playerIndex).indexOf(order)
-		val offset =
-			if game.level >= Level.TrashMoves && (interp == SdcmInterp.Shout || interp == SdcmInterp.Tocm) && index != -1 then
-				index + (if interp == SdcmInterp.Tocm then 0 else 1)
-			else
-				1
-		val target = (playerIndex + offset) % state.numPlayers
-		val targetChop = game.chop(target)
-
-		if game.level < Level.LastResorts then
-			// Only allow generation and screaming for criticals when out-of-level
-			val mistake = interp.matchesP:
-				case SdcmInterp.Scream => targetChop.flatMap(state.deck(_).id()).exists(!state.isCritical(_))
-				case SdcmInterp.Shout  => true
-
-			if mistake then
-				Log.warn(s"interpreted out-of-level ${interp.toString().toLowerCase()} but not emergency!")
-				Some(game.withMove(DiscardInterp.Mistake))
-			else
-				Log.warn(s"interpreted out-of-level ${interp.toString().toLowerCase()} in an emergency!")
-				None
-
-		else if target == playerIndex || (interp != SdcmInterp.Generation && targetChop.isEmpty) then
-			Log.warn(s"interpreted ${interp.toString().toLowerCase()} but ${state.names(target)} has no chop! interpreting mistake")
-			Some:
-				game.copy(dcStatus = DcStatus.None)
-					.checkDDA(playerIndex, id)
-					.withMove(DiscardInterp.Mistake)
-
-		else if interp == SdcmInterp.Scream && game.common.thinksLoaded(prev, bob) then
-			Log.warn(s"${state.names(playerIndex)} discarded with a playable/kt but next player was safe! (echo?) checking pos dc")
-
-			interpretPosDc(ctx).orElse:
-				Some:
-					game.copy(dcStatus = DcStatus.None)
-						.checkDDA(playerIndex, id)
-						.withMove(DiscardInterp.Mistake)
-
+		if interp == SdcmInterp.Mistake then
+			Some(mistakeGame)
 		else
-			val targetChopId = targetChop.flatMap(state.deck(_).id())
-			val mistake =
-				((interp == SdcmInterp.Tocm || offset > 1) && game.common.thinksLoaded(prev, target)) ||
-				targetChopId.exists: i =>
-					(!state.isInverted(i) && state.hands(target).exists(o => targetChop.get != o && state.deck(o).matches(i))) ||		// duped in same hand
-					(state.isInverted(i) && state.isPlayable(i)) || {				// playable orange
-						!(state.isInverted(i) && !state.isPlayable(i)) &&			// allow screaming for unplayable orage
-						(if interp == SdcmInterp.Scream || interp == SdcmInterp.Tocm || offset > 1 then
-							prev.common.hypoStacks(i.suitIndex) + 1 != i.rank &&
-							!state.isCritical(i)
-						else if interp == SdcmInterp.Shout then
-							state.isBasicTrash(i)
-						else
-							false)
-					}
+			val index = prev.common.thinksTrash(prev, playerIndex).indexOf(order)
+			val offset =
+				if game.level >= Level.TrashMoves && (interp == SdcmInterp.Shout || interp == SdcmInterp.Tocm) && index != -1 then
+					index + (if interp == SdcmInterp.Tocm then 0 else 1)
+				else
+					1
+			val target = (playerIndex + offset) % state.numPlayers
+			val targetChop = game.chop(target)
 
-			if mistake then
-				Log.warn(s"interpreted ${interp.toString().toLowerCase()} but ${state.names(target)}'s chop isn't worth saving!")
+			if game.level < Level.LastResorts then
+				// Only allow generation and screaming for criticals when out-of-level
+				val mistake = interp.matchesP:
+					case SdcmInterp.Scream => targetChop.flatMap(state.deck(_).id()).exists(!state.isCritical(_))
+					case SdcmInterp.Shout  => true
+
+				if mistake then
+					Log.warn(s"interpreted out-of-level ${interp.toString().toLowerCase()} but not emergency!")
+					Some(game.withMove(DiscardInterp.Mistake))
+				else
+					Log.warn(s"interpreted out-of-level ${interp.toString().toLowerCase()} in an emergency!")
+					None
+
+			else if target == playerIndex || (interp != SdcmInterp.Generation && targetChop.isEmpty) then
+				Log.warn(s"interpreted ${interp.toString().toLowerCase()} but ${state.names(target)} has no chop! interpreting mistake")
+				Some(mistakeGame)
+
+			else if interp == SdcmInterp.Scream && game.common.thinksLoaded(prev, bob) then
+				Log.warn(s"${state.names(playerIndex)} discarded with a playable/kt but next player was safe! (echo?) checking pos dc")
+
+				interpretPosDc(ctx).orElse:
+					Some(mistakeGame)
+
 			else
-				Log.info(s"interpreting ${interp.toString().toLowerCase()}!")
+				val targetChopId = targetChop.flatMap(state.deck(_).id())
+				val mistake =
+					((interp == SdcmInterp.Tocm || offset > 1) && game.common.thinksLoaded(prev, target)) ||
+					targetChopId.exists: i =>
+						(!state.isInverted(i) && state.hands(target).exists(o => targetChop.get != o && state.deck(o).matches(i))) ||		// duped in same hand
+						(state.isInverted(i) && state.isPlayable(i)) || {				// playable orange
+							!(state.isInverted(i) && !state.isPlayable(i)) &&			// allow screaming for unplayable orage
+							(if interp == SdcmInterp.Scream || interp == SdcmInterp.Tocm || offset > 1 then
+								prev.common.hypoStacks(i.suitIndex) + 1 != i.rank &&
+								!state.isCritical(i)
+							else if interp == SdcmInterp.Shout then
+								state.isBasicTrash(i)
+							else
+								false)
+						}
 
-			Some:
-				game.copy(dcStatus = interp.toDcStatus)
-					.checkDDA(playerIndex, id)
-					.withMove(if mistake then DiscardInterp.Mistake else DiscardInterp.Emergency)
-					.when(_ => interp != SdcmInterp.Generation): h =>
-						h.withMeta(targetChop.get)(_.copy(status = CardStatus.ChopMoved))
+				if mistake then
+					Log.warn(s"interpreted ${interp.toString().toLowerCase()} but ${state.names(target)}'s chop isn't worth saving!")
+				else
+					Log.info(s"interpreting ${interp.toString().toLowerCase()}!")
+
+				Some:
+					game.copy(dcStatus = interp.toDcStatus)
+						.checkDDA(playerIndex, id)
+						.withMove(if mistake then DiscardInterp.Mistake else DiscardInterp.Emergency)
+						.when(_ => interp != SdcmInterp.Generation): h =>
+							h.withMeta(targetChop.get)(_.copy(status = CardStatus.ChopMoved))
 
 private def playablePoss(game: HGroup, playerIndex: Int, discarder: Int) =
 	val state = game.state
@@ -532,7 +544,7 @@ def interpretPosDc(ctx: DiscardContext): Option[HGroup] =
 	val state = game.state
 	val slot = prev.state.hands(playerIndex).indexOf(order) + 1
 
-	if game.level < Level.Endgame || (!game.inEndgame && state.remScore > 5) then
+	if game.level < Level.Endgame || !game.inEndgameState then
 		return None
 
 	checkPosDc(ctx) match

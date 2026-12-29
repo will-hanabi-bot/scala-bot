@@ -328,7 +328,13 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 			symmetricFps
 			// occamsRazor(ctx, symmetricFps, receiver)
 
-	val ambiguousFps = if !game.allowFindOwn || giver == state.ourPlayerIndex || fps.exists(_.save) then Nil else
+	val noAmbiguousFps =
+		!game.allowFindOwn ||
+		giver == state.ourPlayerIndex ||
+		fps.exists(_.save) ||
+		(receiver == state.ourPlayerIndex && fps.exists(_.connections.forall(_.reacting == state.ourPlayerIndex)))	// we have a direct connection
+
+	val ambiguousFps = if noAmbiguousFps then Nil else
 		Log.highlight(Console.YELLOW, "finding ambiguous connections!")
 
 		val ambiguousFps =
@@ -381,7 +387,7 @@ def resolveClue(ctx: ClueContext, fps: Seq[FocusPossibility], symmetricInterp: S
 	val trueFp = simplestFps.find(fp => state.deck(focus).id().exists(fp.ids.contains))
 
 	lazy val stompedWc = game.waiting.exists: wc =>
-		(!game.inEndgame || wc.isBlindTrashFinesse) &&
+		(!game.inEndgamePace || wc.isBlindTrashFinesse) &&
 		!wc.symmetric && !wc.ambiguousSelf &&
 		wc.connections.exists: conn =>
 			conn.order == focus ||

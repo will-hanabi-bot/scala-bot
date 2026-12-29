@@ -110,7 +110,9 @@ trait Game:
 	/** Whether the convention set observes Good Touch Principle. */
 	def goodTouch: Boolean
 
-	def inEndgame: Boolean = state.pace < state.numPlayers
+	def inEndgamePace: Boolean = state.pace < state.numPlayers
+
+	def inEndgameState: Boolean = inEndgamePace || state.remScore < state.variant.suits.length
 
 	/** An extra filter function before returning from [[Player.thinksPlayables]]
 	  * (e.g. 1's to be played in a conventionally-specific order).
@@ -136,6 +138,10 @@ trait GameOps[G <: Game]:
 	  */
 	def blank(game: G, keepDeck: Boolean): G
 	def copyWith(game: G, updates: GameUpdates): G
+
+	def withThought(game: G, order: Int)(f: Thought => Thought): G
+	def withState(game: G)(f: State => State): G
+	def withId(game: G, order: Int, id: Identity): G
 
 	/** Returns the game state after interpreting the given clue.*/
 	def interpretClue(prev: G, game: G, action: ClueAction): G
@@ -187,16 +193,14 @@ trait GameOps[G <: Game]:
 
 extension[G <: Game](game: G)
 	def withThought(order: Int)(f: Thought => Thought)(using ops: GameOps[G]) =
-		ops.copyWith(game, GameUpdates(
-			common = Some(game.common.withThought(order)(f))
-		))
+		ops.withThought(game, order)(f)
 
 	def withMeta(order: Int)(f: ConvData => ConvData)(using ops: GameOps[G]) =
 		val meta = game.meta
 		ops.copyWith(game, GameUpdates(meta = Some(meta.updated(order, f(meta(order))))))
 
 	def withState(f: State => State)(using ops: GameOps[G]): G =
-		ops.copyWith(game, GameUpdates(state = Some(f(game.state))))
+		ops.withState(game)(f)
 
 	def withCard(order: Int)(f: Card => Card)(using ops: GameOps[G]): G =
 		val deck = game.state.deck
@@ -204,8 +208,7 @@ extension[G <: Game](game: G)
 
 	/** Writes the identity on the given order in [[State.deck]] and [[Game.deckIds]]. */
 	def withId(order: Int, id: Identity)(using ops: GameOps[G]): G =
-		withCard(order)(_.copy(identity = Some(id)))
-			.pipe(g => ops.copyWith(g, GameUpdates(deckIds = Some(g.deckIds.updated(order, Some(id))))))
+		ops.withId(game, order, id)
 
 	def withCatchup(f: G => G)(using ops: GameOps[G]) =
 		ops.copyWith(game, GameUpdates(catchup = Some(true)))
@@ -214,11 +217,11 @@ extension[G <: Game](game: G)
 
 	def withMove(interp: Interp, overwrite: Boolean = false)(using ops: GameOps[G]): G =
 		if !overwrite then
-			if game.moveHistory.length == game.state.actionList.count(_.exists(_.isPlayerAction)) then
+			if game.moveHistory.length == game.state.numPlayerActions then
 				throw new Error(s"trying to add move $interp to full move history (${game.moveHistory})")
 			else
 				ops.copyWith(game, GameUpdates(moveHistory = Some(game.moveHistory :+ interp)))
-		else if game.moveHistory.length < game.state.actionList.count(_.exists(_.isPlayerAction)) then
+		else if game.moveHistory.length < game.state.numPlayerActions then
 			ops.copyWith(game, GameUpdates(moveHistory = Some(game.moveHistory :+ interp)))
 		else
 			ops.copyWith(game, GameUpdates(moveHistory = Some(game.moveHistory.updated(game.moveHistory.length - 1, interp))))
@@ -230,12 +233,12 @@ extension[G <: Game](game: G)
 		if state.actionList.length < state.turnCount then
 			throw new IllegalStateException(s"Turn count ${state.turnCount}, actionList ${state.actionList.length} ${state.actionList}")
 
-		if action.isPlayerAction && game.moveHistory.length != game.state.actionList.count(_.exists(_.isPlayerAction)) then
+		if action.isPlayerAction && game.moveHistory.length != game.state.numPlayerActions then
 			println(s"failed, printing ${game.moveHistory}")
 			println(game.state.actionList.mkString("\n"))
-			throw new Error(s"trying to simulate ${action.fmt(state)}: expected move history (${game.moveHistory.length}) to be equal to action list (${game.state.actionList.count(_.exists(_.isPlayerAction))})!")
+			throw new Error(s"trying to simulate ${action.fmt(state)}: expected move history (${game.moveHistory.length}) to be equal to action list (${game.state.numPlayerActions})!")
 
-		val newGame = withState(_.copy(actionList = addAction(state.actionList, action, state.turnCount)))
+		val newGame = withState(_.addAction(action))
 
 		action match
 			case clue: ClueAction =>
@@ -285,6 +288,7 @@ extension[G <: Game](game: G)
 		status == CardStatus.CalledToPlay ||
 		status == CardStatus.DragToPlay ||
 		status == CardStatus.GentlemansDiscard ||
+		status == CardStatus.Sarcastic ||
 		status == CardStatus.Finessed
 
 	/** Returns whether a card is playing without being clued (excludes gd). */
@@ -331,8 +335,7 @@ extension[G <: Game](game: G)
 		// Log.info(s"----- SIMULATING CLUE ${action.fmt(game.state)} -----")
 
 		val hypoGame = ops.copyWith(game, GameUpdates(catchup = Some(true)))
-			.withState(s => s.copy(
-				actionList = addAction(s.actionList, action, s.turnCount),
+			.withState(s => s.addAction(action).copy(
 				clueTokens = s.clueTokens + (if free then 1 else 0)
 			))
 			.handleClue(game, action)
@@ -497,7 +500,7 @@ extension[G <: Game](game: G)
 				val perform = g.takeAction.unsafeRunSync().fmt(g, accordingTo = Some(g.me))
 				Log.highlight(Console.BLUE, s"Suggested action: $perform")
 				g
-			.withState(_.copy(actionList = actions))
+			.withState(_.copy(actionList = actions, numPlayerActions = actions.count(_.exists(_.isPlayerAction))))
 
 	def analyze(using ops: GameOps[G], runtime: IORuntime) =
 		val blank = ops.blank(game, keepDeck = false)
@@ -531,7 +534,7 @@ extension[G <: Game](game: G)
 							if suggestedPerform != PerformAction.fromAction(action) then
 								val suggestedAction = suggestedPerform.toAction(g.state, g.state.currentPlayerIndex, deck = Some(game.state.deck.map(_.id().get)))
 
-								if !g.inEndgame then
+								if !g.inEndgamePace then
 									val suggestedValue = ops.evalAction(g, suggestedAction)
 									val actualValue = ops.evalAction(g, action)
 									val diff = suggestedValue - actualValue
