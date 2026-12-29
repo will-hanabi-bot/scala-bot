@@ -121,7 +121,7 @@ def targetPlay(ctx: ClueContext, targetOrder: Int): (Option[ClueInterp], RefSiev
 				if !state.deck(targetOrder).clued && game.state.isInverted(id) then
 					(Some(ClueInterp.Discard), resolvePlay(ctx, targetOrder, focusPoss, targetId))
 				else
-					(if game.inEndgame && common.orderTrash(game, targetOrder) then Some(ClueInterp.Stall) else None, game)
+					(if game.inEndgamePace && common.orderTrash(game, targetOrder) then Some(ClueInterp.Stall) else None, game)
 			else
 				Log.highlight(Console.YELLOW, s"finding own!")
 				val conns = connect(ctx, targetOrder, id, unknown, findOwn = true)
