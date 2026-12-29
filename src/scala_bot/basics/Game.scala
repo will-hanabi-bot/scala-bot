@@ -131,6 +131,11 @@ trait Game:
 	/** Whether the convention considers a player with a card that has PTD to be loaded. */
 	def loadedOnPtd: Boolean = false
 
+	/** Whether a card's play status is definite rather than dependent on an ambiguous clue. */
+	def isDefinite(@annotation.unused order: Int): Boolean = true
+
+	/** Whether a card newly became definite because of the clue given on this turn. */
+	def newlyDefinite(@annotation.unused prev: Game, @annotation.unused order: Int): Boolean = false
 trait GameOps[G <: Game]:
 	/** Returns a copy of the game state, but restarted from the beginning.
 	  * @param game     The current game state.
