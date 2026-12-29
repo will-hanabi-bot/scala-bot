@@ -62,16 +62,14 @@ def setup[G <: Game](
 							.flatMap((stack, suitIndex) => (1 to stack).map(Identity(suitIndex, _)))
 							.foldLeft(g.state.baseCount)((acc, id) => acc.updated(id.toOrd, acc(id.toOrd) + 1))
 					)),
-					players = Some(g.players.map(p => p.copy(
-						hypoStacks = stacks,
+					players = Some(g.players.map(p => p.withHypoStacks(stacks).copy(
 						certainMap = stacks.zipWithIndex
 							.flatMap((stack, suitIndex) => (1 to stack).map(Identity(suitIndex, _)))
 							.zipWithIndex
 							.foldLeft(p.certainMap):
 								case (acc, (id, i)) => acc.updated(id.toOrd, acc(id.toOrd).update(63 - i, unknownTo = -1))
 					))),
-					common = Some(g.common.copy(
-						hypoStacks = stacks,
+					common = Some(g.common.withHypoStacks(stacks).copy(
 						certainMap = stacks.zipWithIndex
 							.flatMap((stack, suitIndex) => (1 to stack).map(Identity(suitIndex, _)))
 							.zipWithIndex
@@ -112,7 +110,7 @@ def setup[G <: Game](
 							)
 						))
 		.tap: g =>
-			for id <- g.state.variant.allIds do
+			for id <- g.state.allIds do
 				val count =	g.state.baseCount(id.toOrd) + visibleFind(g.state, g.me, id).length
 
 				if count > g.state.cardCount(id.toOrd) then
@@ -318,9 +316,8 @@ def _preClue[G <: Game](playerIndex: Player, slot: Int, clues: Seq[TestClue])(ga
 			throw new IllegalArgumentException(
 				s"Clue ${nonTouchingClue.toBase.fmt(state, playerIndex.ordinal)} doesn't touch order $order!")
 
-	val possibilities = IdentitySet.from:
-		state.variant.allIds.filter: i =>
-			clues.forall(c => state.variant.idTouched(i, c.toBase))
+	val possibilities = state.allIds.filter: i =>
+		clues.forall(c => state.variant.idTouched(i, c.toBase))
 
 	ops.copyWith(game, GameUpdates(
 		common = Some(game.common.withThought(order): t =>

@@ -70,8 +70,8 @@ def fetchGame(args: Seq[String]) =
 		case Convention.RefSieve =>
 			val game = RefSieve(0, state, false).copy(catchup = true)
 			processGame(game, data, index)
-		case Convention.HGroup(level) =>
-			val game = HGroup(0, state, false, level).copy(catchup = true)
+		case Convention.HGroup(level, mode2p) =>
+			val game = HGroup(0, state, false, level, mode2p).copy(catchup = true)
 			processGame(game, data, index)
 
 def processGame[G <: Game](game: G, data: GameData, index: Int)(using ops: GameOps[G]) =

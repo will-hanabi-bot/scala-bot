@@ -134,6 +134,21 @@ class TrashCM extends munit.FunSuite:
 		hasStatus(game, Alice, 5, CardStatus.Finessed)
 		hasInfs(game, None, Alice, 5, Vector("r3"))
 
+	test("focuses a filled-in 5 rather than trash"):
+		val game = setup(HGroup.atLevel(4), Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("b4", "r1", "p1", "p1", "r5"),
+			Vector("b4", "g4", "g4", "y4", "y4")
+		),
+			starting = Cathy,
+			playStacks = Some(Vector(4, 0, 0, 0, 5)),
+			init = preClue(Bob, 5, Seq("5"))
+		)
+		.pipe(takeTurn("Cathy clues red to Bob"))
+
+		// Bob is not chop moved.
+		hasStatus(game, Bob, 4, CardStatus.None)
+
 class CM5 extends munit.FunSuite:
 	override def beforeAll() = Logger.setLevel(LogLevel.Off)
 

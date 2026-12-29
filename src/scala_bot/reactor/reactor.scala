@@ -82,7 +82,7 @@ case class Reactor(
 		val infoLock = this.me.thoughts(order).infoLock
 		!infoLock.isDefined || infoLock.get.contains(id)
 
-	override inline def inEndgame: Boolean =
+	override inline def inEndgamePace: Boolean =
 		state.pace < state.numPlayers - 1
 
 	def chop(playerIndex: Int) =
@@ -210,6 +210,22 @@ object Reactor:
 				hypothetical = updates.hypothetical.getOrElse(game.hypothetical)
 			)
 
+		def withThought(game: Reactor, order: Int)(f: Thought => Thought) =
+			game.copy(common = game.common.withThought(order)(f))
+
+		def withState(game: Reactor)(f: State => State) =
+			game.copy(state = f(game.state))
+
+		def withId(game: Reactor, order: Int, id: Identity) =
+			val deck = game.state.deck
+
+			game.copy(
+				state = game.state.copy(deck =
+					deck.updated(order, deck(order).copy(identity = Some(id)))
+				),
+				deckIds = game.deckIds.updated(order, Some(id))
+			)
+
 		def blank(game: Reactor, keepDeck: Boolean) =
 			Reactor(
 				tableID = game.tableID,
@@ -245,7 +261,7 @@ object Reactor:
 							else
 								interpretStable(prev, g, action, stall = false)
 
-						case None if prev.common.obviousLocked(prev, giver) || game.inEndgame || (prev.state.clueTokens == 8 && prev.common.obviousPlayables(game, giver).isEmpty) =>
+						case None if prev.common.obviousLocked(prev, giver) || game.inEndgamePace || (prev.state.clueTokens == 8 && prev.common.obviousPlayables(game, giver).isEmpty) =>
 							interpretStable(prev, g, action, stall = true)
 
 						case None =>
