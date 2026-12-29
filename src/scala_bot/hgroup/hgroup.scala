@@ -91,13 +91,21 @@ case class HGroup(
 	xmeta: Vector[XConvData] = Vector(),
 
 	allowFindOwn: Boolean = true,
-	assumePlays: Boolean = true
+	assumePlays: Boolean = true,
+	mode2p: Boolean = false
 ) extends Game:
 	val goodTouch = true
+	val conv2pOn = mode2p && state.numPlayers == 2
 
 	override def filterPlayables(player: Player, playerIndex: Int, orders: Seq[Int], assume: Boolean = true) =
 		val unknown1s = orders.filter(this.unknown1)
 		val next1 = this.next1(unknown1s)
+
+		val possibleGDtargets = unknown1s.dropWhile(this.meta(_).status != CardStatus.GentlemansDiscard)
+
+		lazy val missing1s = state.playStacks.zipWithIndex.collect:
+			case (0, suitIndex) => Identity(suitIndex, 1)
+		.filter(visibleFind(state, player, _, symmetric = true).forall(!state.deck(_).clued))
 
 		orders.filter: o =>
 			if this.meta(o).bluffed then
@@ -110,12 +118,14 @@ case class HGroup(
 					!meta(o).focused &&
 					state.deck(o).clued &&
 					state.hands(playerIndex).exists: o2 =>
+						o2 != o &&
 						meta(o2).focused &&
 						player.thoughts(o).inferred == player.thoughts(o2).inferred &&
 						state.deck(o).clues.forall(clue => state.deck(o2).clues.exists(_.isEq(clue)))
 
+				// An older finesse exists which could be swapped with this identity
 				val olderFinesseExists = state.hands(playerIndex).exists: o2 =>
-					// An older finesse exists which could be swapped with this identity
+					o2 != o &&
 					xmeta(o2).idUncertain &&
 					xmeta(o2).turnFinessed.exists(t2 => xmeta(o).turnFinessed.exists(_ > t2)) &&
 					xmeta(o2).finesseIds.exists(ids => player.thoughts(o).id(infer = true).exists(ids.contains))
@@ -128,8 +138,6 @@ case class HGroup(
 						wc.currConn.hidden && wc.connections.tail.exists(_.order == o) ||
 						wc.connections.tail.exists(c => c.order == o && c.hidden)
 					}
-
-				val possibleGDtargets = unknown1s.dropWhile(this.meta(_).status != CardStatus.GentlemansDiscard)
 
 				val ambiguous1 = unknown1s.nonEmpty && {
 					possibleGDtargets.length > 1 &&
@@ -144,14 +152,8 @@ case class HGroup(
 					!possibleGDtargets.headOption.contains(o) &&{
 						state.variant.pinkish ||
 						this.level < Level.BasicCM ||
-						state.playStacks.count(_ == 0) == 1 || {
-							val missing1s = state.playStacks.zipWithIndex.collect:
-								case (0, suitIndex) => Identity(suitIndex, 1)
-							.filter(visibleFind(state, player, _, symmetric = true).forall(!state.deck(_).clued))
-
-							val index1 = order1s(unknown1s).indexOf(o)
-							index1 >= missing1s.length
-						}
+						state.playStacks.count(_ == 0) == 1 ||
+						order1s(unknown1s).indexOf(o) >= missing1s.length
 					}
 
 				val potentialClandestine =
@@ -170,7 +172,9 @@ case class HGroup(
 	override def validArr(id: Identity, order: Int): Boolean =
 		val playables = this.me.thinksPlayables(this, state.ourPlayerIndex)
 
-		if playables.contains(order) then
+		if this.meta(order).status == CardStatus.Sarcastic then
+			this.me.thoughts(order).possibilities.contains(id)
+		else if playables.contains(order) then
 			state.isPlayable(id)
 		else if this.isTouched(order) && !(if state.ourHand.contains(order) then this.me else this.common).thoughts(order).reset then
 			val good = this.me.thoughts(order).infoLock.getOrElse(this.me.thoughts(order).possible).difference(state.trashSet)
@@ -247,7 +251,11 @@ case class HGroup(
 		state.canClue &&
 		state.numPlayers > 2 &&
 		!common.thinksLoaded(this, bob) &&
-		chop(bob).flatMap(state.deck(_).id()).exists(state.isCritical)
+		chop(bob).flatMap(state.deck(_).id()).exists: id =>
+			state.isCritical(id) || {
+				(state.isPlayable(id) || (state.isUseful(id) && id.rank == 2)) &&
+				visibleFind(state, this.me, id, infer = true, excludeOrder = chop(bob).get).isEmpty
+			}
 
 	def invalidFocus(giver: Int, clue: ClueLike, id: Identity, focusResult: FocusResult) =
 		val FocusResult(focus, chop, positional) = focusResult
@@ -262,7 +270,7 @@ case class HGroup(
 
 		state.isBasicTrash(id) ||
 		(state.variant.pinkish && !positional.contains(Positional.Pink) && !positional.contains(Positional.TrashPush) && clue.kind == ClueKind.Rank && clue.value != id.rank) ||
-		(!this.inEndgame && state.variant.inverted && chop && state.isInverted(id) && state.isPlayable(id)) ||
+		(!this.inEndgameState && state.variant.inverted && chop && state.isInverted(id) && state.isPlayable(id)) ||
 		orangePlayClueAssumption ||
 		visibleFind(state, common, id, infer = true, excludeOrder = focus).exists: o =>
 			this.me.thoughts(o).matches(id) ||
@@ -422,15 +430,30 @@ case class HGroup(
 			newlyClued.length > 1 &&
 			newlyClued.forall(state.inStartingHand)
 
-		if chop.exists(orders.contains) then
-			if this.level >= Level.TrashMoves && isTrashClue(prev, this, action, chop.get) then
-				val cluedGame = orders.foldLeft(prev): (a, o) =>
-					a.withCard(o)(_.copy(clued = true))
-				val tpFocus = cluedGame.chop(receiver)
+		lazy val tempo5 = orders.find: o =>
+			val poss = common.thoughts(o).possible.intersect(state.variant.touchPossibilities(clue))
 
-				return tpFocus.fold(FocusResult(chop.get, chop = true)): focus =>
-					// Log.highlight(Console.CYAN, s"trash push on ${state.logId(focus)} $focus")
-					FocusResult(focus, positional = Some(Positional.TrashPush))
+			prev.state.deck(o).clued &&
+			!prev.common.hypoPlays.contains(o) &&
+			poss.length == 1 &&
+			state.isPlayable(poss.head) &&
+			poss.head.rank == 5 &&
+			state.hands(receiver).exists(o2 => o2 > o && prev.state.deck(o2).clues.exists(_.isEq(ClueKind.Rank, 5)))
+
+		if chop.exists(orders.contains) then
+			if isTrashClue(prev, this, action, chop.get) then
+				if tempo5.isDefined then
+					// Log.highlight(Console.CYAN, s"tempo focus inversion on ${tempo5.get}!")
+					return FocusResult(tempo5.get)
+
+				if this.level >= Level.TrashMoves && !tempo5.isDefined then
+					val cluedGame = orders.foldLeft(prev): (a, o) =>
+						a.withCard(o)(_.copy(clued = true))
+					val tpFocus = cluedGame.chop(receiver)
+
+					return tpFocus.fold(FocusResult(chop.get, chop = true)): focus =>
+						// Log.highlight(Console.CYAN, s"trash push on ${state.logId(focus)} $focus")
+						FocusResult(focus, positional = Some(Positional.TrashPush))
 
 			if !stale1 then
 				return FocusResult(chop.get, chop = true)
@@ -764,7 +787,8 @@ object HGroup:
 		state: State,
 		inProgress: Boolean,
 		t: (players: Vector[Player], common: Player),
-		level: Int
+		level: Int,
+		mode2p: Boolean
 	): HGroup =
 	HGroup(
 		tableID = tableID,
@@ -778,11 +802,12 @@ object HGroup:
 		lastActions = Vector.fill(state.numPlayers)(None),
 		importantFinesse = Vector.fill(state.numPlayers)(false),
 		savedCtx = Vector.fill(state.numPlayers)(None),
-		level = level
+		level = level,
+		mode2p = mode2p
 	)
 
-	def apply(tableID: Int, state: State, inProgress: Boolean, level: Int) =
-		init(tableID, state, inProgress, genPlayers(state), level)
+	def apply(tableID: Int, state: State, inProgress: Boolean, level: Int, mode2p: Boolean) =
+		init(tableID, state, inProgress, genPlayers(state), level, mode2p)
 
 	given GameOps[HGroup] with
 		def copyWith(game: HGroup, updates: GameUpdates) =
@@ -818,6 +843,22 @@ object HGroup:
 				xmeta = newXMeta
 			)
 
+		def withThought(game: HGroup, order: Int)(f: Thought => Thought) =
+			game.copy(common = game.common.withThought(order)(f))
+
+		def withState(game: HGroup)(f: State => State) =
+			game.copy(state = f(game.state))
+
+		def withId(game: HGroup, order: Int, id: Identity) =
+			val deck = game.state.deck
+
+			game.copy(
+				state = game.state.copy(deck =
+					deck.updated(order, deck(order).copy(identity = Some(id)))
+				),
+				deckIds = game.deckIds.updated(order, Some(id))
+			)
+
 		def blank(game: HGroup, keepDeck: Boolean) =
 			HGroup(
 				tableID = game.tableID,
@@ -834,7 +875,9 @@ object HGroup:
 				lastActions = Vector.fill(game.state.numPlayers)(None),
 				importantFinesse = Vector.fill(game.state.numPlayers)(false),
 				savedCtx = Vector.fill(game.state.numPlayers)(None),
-				xmeta = Vector.fill(game.base._2.length)(XConvData())
+				xmeta = Vector.fill(game.base._2.length)(XConvData()),
+
+				mode2p = game.mode2p
 			)
 
 		def interpretClue(prev: HGroup, game: HGroup, action: ClueAction): HGroup =
@@ -911,34 +954,42 @@ object HGroup:
 				.copy(dcStatus = DcStatus.None)
 				.checkDDA(playerIndex, id)
 				.withMove(DiscardInterp.None)
-			.when(_.inEarlyGame): g =>
-				// Bombing an inverted card on chop ends early game
-				val endEarlyGame = (!failed || (prev.chop(playerIndex).contains(order) && inverted)) &&
-					!state.deck(order).clued &&
-					!prev.common.orderTrash(prev, order) && {
-						game.meta(order).status == CardStatus.None ||
-						game.meta(order).status == CardStatus.PermissionToDiscard ||
-						game.meta(order).status == CardStatus.ChopMoved
+			.pipe: g =>
+				if g.inEarlyGame then
+					// Bombing an inverted card on chop ends early game
+					val endEarlyGame = (!failed || (prev.chop(playerIndex).contains(order) && inverted)) &&
+						!state.deck(order).clued && {
+							game.meta(order).status == CardStatus.None ||
+							game.meta(order).status == CardStatus.PermissionToDiscard ||
+							game.meta(order).status == CardStatus.ChopMoved
+						}
+
+					// Write staleness if ending early game
+					val writeStaleness = endEarlyGame &&
+						g.level >= Level.Context &&
+						prev.state.canClue
+
+					g.when(_ => writeStaleness): g =>
+						g.state.hands.zipWithIndex.foldLeft(g) { case (acc, (hand, index)) =>
+							if index == playerIndex then
+								// The discarder may still have useful cards
+								acc
+							else
+								hand.foldLeft(acc): (a, order) =>
+									a.withMeta(order): m =>
+										m.copy(staleIds = m.staleIds.union(g.state.playableSet))
 					}
+					.copy(inEarlyGame = !endEarlyGame)
+				else
+					// Whether cluing 1 to the discarder was blocked by this card
+					val blocked = id.exists(i => i.rank == 1 || state.variant.suits(i.suitIndex).pinkish)
 
-				// Write staleness if ending early game
-				val writeStaleness = endEarlyGame &&
-					g.level >= Level.Context &&
-					prev.state.canClue
-
-				// Whether cluing 1 to the discarder was blocked by this card
-				val blocked = id.exists(i => i.rank == 1 || state.variant.suits(i.suitIndex).pinkish)
-
-				g.when(_ => writeStaleness): g =>
-					g.state.hands.zipWithIndex.foldLeft(g) { case (acc, (hand, index)) =>
-						if index == playerIndex && blocked then
-							acc
-						else
-							hand.foldLeft(acc): (a, order) =>
-								a.withMeta(order): m =>
-									m.copy(staleIds = m.staleIds.union(g.state.playableSet))
-				}
-				.copy(inEarlyGame = !endEarlyGame)
+					g.when(_.level >= Level.Context && !failed && !prev.state.deck(order).clued && blocked && prev.meta(order).staleIds.nonEmpty): g =>
+						// Discarding a stale 1/pink card means it could have blocked a 1 clue during early game
+						val clearedStale = prev.meta(order).staleIds
+						g.state.hands(playerIndex).foldLeft(g): (a, o) =>
+							a.withMeta(o): m =>
+								m.copy(staleIds = m.staleIds.difference(clearedStale))
 			.elim()
 
 		def interpretPlay(prev: HGroup, game: HGroup, action: PlayAction): HGroup =
@@ -1037,7 +1088,7 @@ object HGroup:
 						val discardOrders =
 							val discardable = game.findDiscardable(state.ourPlayerIndex)
 
-							if game.level < Level.Endgame || (!game.inEndgame && state.remScore > 5) then
+							if game.level < Level.Endgame || !game.inEndgameState then
 								val (clued, unclued) = discardable.partition(state.deck(_).clued)
 								if clued.nonEmpty then
 									unclued.minOption.fold(clued)(clued :+ _)
@@ -1246,7 +1297,7 @@ object HGroup:
 				.orElse(game.chop(playerIndex))
 				.getOrElse(game.players(playerIndex).lockedDiscard(state, playerIndex))
 
-			if game.level >= Level.Endgame && (game.inEndgame || state.remScore < state.variant.suits.length) then
+			if game.level >= Level.Endgame && game.inEndgameState then
 				val expected = PerformAction.tryDiscard(game, expectedDc)
 				val positionals = state.hands(playerIndex).filter: o =>
 					val index = state.hands(playerIndex).indexOf(o)
@@ -1256,7 +1307,7 @@ object HGroup:
 						state.remScore == 2 &&
 						(0 until state.variant.suits.length).exists: suitIndex =>
 							state.playStacks(suitIndex) == 3 &&
-							visibleFind(state, game.players(playerIndex), Identity(suitIndex, 4), cond = (p, _) => p != playerIndex).length == 1 &&
+							visibleFind(state, game.players(playerIndex), Identity(suitIndex, 4)).count(state.holderOf(_) != playerIndex) == 1 &&
 							state.hands(playerIndex).exists: o2 =>
 								o2 != o &&
 								game.players(playerIndex).thoughts(o2).matches(Identity(suitIndex, 5), infer = true)
@@ -1348,6 +1399,6 @@ object HGroup:
 				hypothetical = orig.hypothetical
 			)
 
-	def atLevel(level: Int) =
+	def atLevel(level: Int, mode2p: Boolean = false) =
 		(tableID: Int, state: State, inProgress: Boolean) =>
-			HGroup(tableID, state, inProgress, level)
+			HGroup(tableID, state, inProgress, level, mode2p)
