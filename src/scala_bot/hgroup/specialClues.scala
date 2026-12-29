@@ -17,6 +17,13 @@ def isIntermediateBluffTarget(prev: HGroup, game: HGroup, action: ClueAction, id
 		(clue.kind == ClueKind.Colour && !prev.state.deck(focus).clued && id.rank != 5 && state.isCritical(id))
 	)
 
+def validFillInBluff(prev: HGroup, game: HGroup, focus: Int): Boolean =
+	game.conv2pOn &&
+	prev.isSaved(focus) &&
+	!prev.common.hypoPlays.contains(focus) &&
+	game.common.thoughts(focus).id().exists: id =>
+		prev.common.hypoStacks(id.suitIndex) + 1 < id.rank
+
 def validBluff(game: HGroup, action: ClueAction, blind: Identity, reacting: Int, connected: FastBitSet, symmetric: Boolean = false) =
 	val state = game.state
 	val ClueAction(giver, receiver, _, clue) = action
@@ -38,7 +45,7 @@ def validBluff(game: HGroup, action: ClueAction, blind: Identity, reacting: Int,
 	state.nextPlayerIndex(giver) == reacting &&
 	connected.size == 1 &&
 	disconnect &&
-	!(clue.kind == ClueKind.Colour && reacting == receiver) &&	// not self-colour bluff
+	(game.conv2pOn || !(clue.kind == ClueKind.Colour && reacting == receiver)) &&	// not self-colour bluff
 	interferes.isEmpty
 
 enum SaveResult:
@@ -65,12 +72,17 @@ def colourSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 	val state = prev.state
 	val ClueAction(giver, receiver, orders, clue) = action
 	val focus = ctx.focusResult.focus
+	val hand = state.hands(receiver)
 	val Identity(suitIndex, rank) = id
 
 	val thought = prev.common.thoughts(focus)
 	val suit = state.variant.suits(suitIndex)
 
 	if !state.variant.cardTouched(id, clue) || !thought.possible.contains(id) || state.isBasicTrash(id) || state.isPlayable(id) then
+		return SaveResult.Invalid
+
+	// Flush clue in 2p
+	if prev.conv2pOn && orders.contains(hand.head) && hand.forall(o => o == hand.head || prev.isSaved(o)) && !prev.isSaved(hand.head) then
 		return SaveResult.Invalid
 
 	if rank == 5 && suit.name != "Black" && !suit.brownish then
@@ -94,7 +106,7 @@ def colourSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 			prev.common.thoughts(o).possible.exists(!state.variant.idTouched(_, clue))
 
 		// Exception 4: gave important negative information to one or more clued cards in hand
-		val importantNegInfo = state.hands(receiver).exists: o =>
+		val importantNegInfo = hand.exists: o =>
 			!orders.contains(o) &&
 			state.deck(o).clued &&
 			!prev.common.orderKt(prev, o) &&
@@ -198,16 +210,18 @@ def rankSave(ctx: ClueContext, id: Identity, player: Player): SaveResult =
 	val state = prev.state
 	val ClueAction(giver, receiver, orders, clue) = action
 	val focus = ctx.focusResult.focus
+	val hand = state.hands(receiver)
 	val Identity(suitIndex, rank) = id
 	val thought = prev.common.thoughts(focus)
 
 	if !thought.possible.contains(id) || state.isBasicTrash(id) || state.deck(focus).id().exists(_.rank != rank) || state.isPlayable(id) then
 		return SaveResult.Invalid
 
+	val flushClueSave = prev.conv2pOn && orders.contains(hand.head) && hand.forall(o => o == hand.head || prev.isSaved(o)) && !prev.isSaved(hand.head)
 	var saveLink: Option[SaveLink] = None
 
-	// Don't consider save on k3,k4 (or dark i3,i4) with rank unless it's a Florrat Save
-	if "Black|Dark Pink".r.unanchored.matches(state.variant.suits(suitIndex).name) && (rank == 3 || rank == 4) then
+	// Don't consider save on k3,k4 (or dark i3,i4) with rank unless it's a 2p flush clue or Florrat Save
+	if !flushClueSave && "Black|Dark Pink".r.unanchored.matches(state.variant.suits(suitIndex).name) && (rank == 3 || rank == 4) then
 		val extraNewlyTouched = FastBitSet.from(orders.filter(o => o != focus && !state.deck(o).clued))
 		val critIds = state.criticalSet.filter(i => i != id && state.variant.idTouched(i, clue))
 
@@ -252,12 +266,24 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 	val ClueAction(giver, receiver, orders, clue) = action
 	val FocusResult(focus, chop, positional) = ctx.focusResult
 
-	val USELESS = SpecialClue(game.withMove(ClueInterp.Useless))
-	val MISTAKE = SpecialClue(game.withMove(ClueInterp.Mistake))
+	lazy val USELESS = SpecialClue(game.withMove(ClueInterp.Useless))
+	lazy val MISTAKE = SpecialClue(game.withMove(ClueInterp.Mistake))
+
+	if game.conv2pOn then
+		val tempoFillIn = state.hands(receiver).find: o =>
+			prev.state.deck(o).clued &&
+			game.common.orderKp(game, o) &&
+			!prev.common.hypoPlays.contains(o)
+
+		tempoFillIn match
+			case Some(order) =>
+				Log.info(s"2p tempo reveal on $order!")
+				return SpecialClue(game.withMove(ClueInterp.Reveal))
+			case None => ()
 
 	checkHFix(ctx) match
 		case Some(newGame) => return SpecialClue(newGame)
-		case _ => ()
+		case None => ()
 
 	val stall = stallingSituation(ctx)
 	val thinksStall = stall.map(_._2).getOrElse(FastBitSet.empty)
@@ -314,7 +340,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 		interpretTcm(ctx) match
 			case None => ()
 			case Some(tcm) =>
-				if game.inEndgame then
+				if game.inEndgamePace then
 					return USELESS
 				else
 					return SpecialClue:
@@ -447,7 +473,7 @@ def interpSpecialClue(ctx: ClueContext): SpecialClueResult =
 		Log.warn("nonsensical burn on gd!")
 		return USELESS
 
-	if game.level <= Level.TrashMoves && chop && game.common.orderKt(game, focus) then
+	if game.level < Level.TrashMoves && chop && game.common.orderKt(game, focus) then
 		Log.warn("out-of-level trash push! interpreting burn")
 		return USELESS
 

@@ -61,6 +61,13 @@ object IdentitySet:
 
 				remaining &= (remaining - 1)
 
+		inline def foreachOrd(inline f: Int => Unit): Unit =
+			var remaining = ids
+			while remaining != 0L do
+				f(java.lang.Long.numberOfTrailingZeros(remaining))
+
+				remaining &= (remaining - 1)
+
 		inline def forall(inline f: Identity => Boolean) =
 			var remaining = ids
 			var res = true

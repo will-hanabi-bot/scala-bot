@@ -10,7 +10,7 @@ extension[G <: Game](game: G)
 		val state = game.state
 		val ClueAction(giver, receiver, orders, clue) = action
 		val BaseClue(kind, value) = clue
-		val newPossible = IdentitySet.from(state.variant.touchPossibilities(clue))
+		val newPossible = state.variant.touchPossibilities(clue)
 
 		state.hands(receiver).foldLeft(game): (newGame, order) =>
 			if orders.contains(order) then

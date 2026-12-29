@@ -36,8 +36,8 @@ def fetchAnalyzeGame(args: Seq[String])(using runtime: IORuntime) =
 		case Convention.RefSieve =>
 			val game = RefSieve(0, state, false).copy(catchup = true)
 			analyzeGame(game, data)
-		case Convention.HGroup(level) =>
-			val game = HGroup(0, state, false, level).copy(catchup = true)
+		case Convention.HGroup(level, mode2p) =>
+			val game = HGroup(0, state, false, level, mode2p).copy(catchup = true)
 			analyzeGame(game, data)
 
 def analyzeGame[G <: Game](game: G, data: GameData)(using ops: GameOps[G], runtime: IORuntime): Seq[String] =
