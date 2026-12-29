@@ -244,7 +244,7 @@ def importantFinesse(state: State, action: ClueAction, fps: Seq[FocusPossibility
 		val conns = fp.connections
 
 		@annotation.tailrec
-		def loop(playerIndex: Int): Boolean =
+		def loop(playerIndex: Int, remConns: List[Connection]): Boolean =
 			// Looped around
 			if playerIndex == giver then
 				false
@@ -253,14 +253,18 @@ def importantFinesse(state: State, action: ClueAction, fps: Seq[FocusPossibility
 			else if conns.existsM { case f: FinesseConn => f.reacting == playerIndex } then
 				true
 
-			// Target can't clue themselves, unknown conns can't clue
-			else if playerIndex == receiver || conns.exists(c => c.reacting == playerIndex && !c.isInstanceOf[KnownConn]) then
-				loop(state.nextPlayerIndex(playerIndex))
+			// Target can't clue themselves, unknown conns can't clue, and playable conns unlock the subsequent finesse
+			else if playerIndex == receiver ||
+				remConns.headOption.exists(_.reacting == playerIndex) ||
+				conns.exists(c => c.reacting == playerIndex && !c.isInstanceOf[KnownConn])
+			then
+				val nextRem = if remConns.headOption.exists(_.reacting == playerIndex) then remConns.tail else remConns
+				loop(state.nextPlayerIndex(playerIndex), nextRem)
 
 			else
 				false	// This player could give the finesse
 
-		loop(state.nextPlayerIndex(giver))
+		loop(state.nextPlayerIndex(giver), conns)
 
 def urgentSave(ctx: ClueContext): Boolean =
 	val ClueContext(_, game, action, _) = ctx
