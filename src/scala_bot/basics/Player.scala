@@ -47,26 +47,27 @@ case class PlayLink(
 	target: Int
 )
 
+case class HypoInfo(
+	stacks: Vector[Int],
+	unknownPlays: FastBitSet = FastBitSet.empty,
+	plays: FastBitSet = FastBitSet.empty,
+	linkedPlays: Int = 0
+)
+
 case class Player(
 	playerIndex: Int,
 	/** The display name of the player (their username on hanab.live). */
 	name: String,
 	/** The set of possible identities a newly drawn card could be. Changes as more cards become visible to this player. */
 	allPossible: IdentitySet,
-	/** The play stacks if all delayed playable cards were played. */
-	hypoStacks: Vector[Int],
 
 	isCommon: Boolean,
 	thoughts: Vector[Thought] = Vector(),
 
 	links: List[Link] = Nil,
 	playLinks: List[PlayLink] = Nil,
-	/** The set of orders that are known playable, without knowing their identities. */
-	unknownPlays: FastBitSet = FastBitSet.empty,
-	/** The set of orders that are known delayed playable. */
-	hypoPlays: FastBitSet = FastBitSet.empty,
-	/** The total number of hypo plays that are from links (and thus aren't assigned to particular orders). */
-	linkedPlays: Int = 0,
+
+	hypo: Lazy[HypoInfo],
 
 	/** The set of orders whose inferences have been modified since the last call to elim(). */
 	dirty: FastBitSet = FastBitSet.empty,
@@ -76,10 +77,32 @@ case class Player(
 	/** Maps each identity (by ordinal) to the orders that could be that identity. */
 	possibleMap: Array[FastBitSet] = Array()
 ):
+	/** The play stacks if all delayed playable cards were played. */
+	def hypoStacks = hypo.value.stacks
+
+	/** The set of orders that are known playable, without knowing their identities. */
+	def unknownPlays = hypo.value.unknownPlays
+
+	/** The set of orders that are known delayed playable. */
+	def hypoPlays = hypo.value.plays
+
+	/** The total number of hypo plays that are from links (and thus aren't assigned to particular orders). */
+	def linkedPlays = hypo.value.linkedPlays
+
 	def withThought(order: Int)(f: Thought => Thought) =
 		copy(
 			thoughts = thoughts.updated(order, f(thoughts(order))),
 			dirty = dirty.incl(order)
+		)
+
+	def withHypoStacks(stacks: Vector[Int]) =
+		copy(
+			hypo = Lazy(HypoInfo(
+				stacks = stacks,
+				unknownPlays = FastBitSet.empty,
+				plays = FastBitSet.empty,
+				linkedPlays = 0
+			))
 		)
 
 	/** A string of this player's inferences on the card with the given order (e.g. "r1,r4,r5"). */
@@ -130,22 +153,23 @@ case class Player(
 	  * Otherwise, the duplicate must be additionally touched.
 	  */
 	def isDuped(game: Game, id: Identity, excludeOrder: Int) =
-		val candidates = if game.goodTouch then
-			game.state.heldOrders.filter(game.isTouched).toList
-		else
-			game.state.hands(game.state.holderOf(excludeOrder))
-
-		candidates.exists: o =>
+		def isDupe(o: Int) =
 			o != excludeOrder &&
+			game.me.thoughts(o).possible.contains(id) &&
 			thoughts(o).matches(id, infer = true) &&
 			game.state.deck(o).matches(id, assume = true) &&		// card must actually match
-			game.me.thoughts(o).possible.contains(id) &&
 			// Not sharing a link
 			!links.exists:
 				case Link.Unpromised(orders, ids) =>
 					(excludeOrder == -1 || orders.contains(excludeOrder)) && orders.contains(o) && ids.contains(id)
 				case link =>
 					(excludeOrder == -1 || link.getOrders.contains(excludeOrder)) && link.getOrders.contains(o) && link.promise.contains(id)
+
+		if game.goodTouch then
+			game.state.heldOrders.exists: o =>
+				isDupe(o) && game.isTouched(o)
+		else
+			game.state.hands(game.state.holderOf(excludeOrder)).exists(isDupe)
 
 	/** Returns true if the given identity is either basic trash or duplicated (see [[Player.isDuped]]).*/
 	def isTrash(game: Game, id: Identity, excludeOrder: Int) =
@@ -272,23 +296,27 @@ case class Player(
 
 		// -1 = not playable, -2 = playable and always kept, >=0 = playable with an inferred id
 		val idOrds = Array.fill(hand.length)(-1)
-		var certainIds = IdentitySet.empty
+		var certainOrds = FastBitSet.empty
 
 		loop(0, _ < hand.length, _ + 1): i =>
 			val order = hand(i)
-			if orderPlayable(game, order, excludeTrash = !thoughts(order).reset && excludeTrash && game.isTouched(order)) then
-				thoughts(order).id() match
+			val thought = thoughts(order)
+
+			if orderPlayable(game, order, excludeTrash = !thought.reset && excludeTrash && game.isTouched(order)) then
+				thought.id() match
 					case Some(id) =>
-						certainIds = certainIds.union(id)
+						certainOrds = certainOrds.incl(id.toOrd)
 						idOrds(i) = -2
 					case None =>
-						idOrds(i) = thoughts(order).id(infer = true).map(_.toOrd).getOrElse(-2)
+						idOrds(i) = thought.id(infer = true) match
+							case Some(id) => id.toOrd
+							case None => -2
 
 		// Exclude unknown cards if there is a duplicate that is fully known.
 		var unduplicatedPlays = List.empty[Int]
 		loop(hand.length - 1, _ >= 0, _ - 1): i =>
 			val ord = idOrds(i)
-			if ord == -2 || (ord >= 0 && !certainIds.contains(Identity.fromOrd(ord))) then
+			if ord == -2 || (ord >= 0 && !certainOrds.contains(ord)) then
 				unduplicatedPlays = hand(i) +: unduplicatedPlays
 
 		game.filterPlayables(this, playerIndex, unduplicatedPlays, assume)
@@ -474,7 +502,7 @@ case class Player(
 					!unpromisedOnly && orders.contains(order) && orders.size > unknownIds(state, id)
 
 				case Link.Unpromised(orders, ids) =>
-					orders.contains(order) && orders.size > ids.iter.summing(unknownIds(state, _))
+					orders.contains(order) && orders.size > ids.summing(unknownIds(state, _))
 
 				case _ => false
 
@@ -488,7 +516,7 @@ case class Player(
 					if orders.size > unknownIds(state, id) then acc.union(orders) else acc
 
 				case Link.Unpromised(orders, ids) =>
-					if orders.size > ids.iter.summing(unknownIds(state, _)) then acc.union(orders) else acc
+					if orders.size > ids.summing(unknownIds(state, _)) then acc.union(orders) else acc
 
 				case _ => acc
 
@@ -510,115 +538,125 @@ case class Player(
 	/** Returns the predicted score if all delayed playable cards are played. */
 	def hypoScore = hypoStacks.sum + unknownPlays.size - linkedPlays
 
+	def computeHypoInfo[G <: Game](game: G)(using ops: GameOps[G]): HypoInfo =
+		var hypo =
+			if isCommon then
+				ops.copyWith(game, GameUpdates(noRecurse = Some(true), common = Some(this)))
+			else
+				ops.copyWith(game, GameUpdates(noRecurse = Some(true), players = Some(game.players.updated(playerIndex, this))))
+		.pipe(ops.cleanHypo)
+
+		var unknownPlays = FastBitSet.empty
+		var played = FastBitSet.empty
+		var attempted = FastBitSet.empty
+		var linkedPlays = 0
+
+		def player = if isCommon then hypo.common else hypo.players(playerIndex)
+		def state = hypo.state
+
+		def play(order: Int) =
+			val holder = hypo.state.holderOf(order)
+			val thought =
+				val t = player.thoughts(order)
+				// Elim isn't run after playing each card, so we have to manually remove the trash ids
+				t.copy(inferred = t.inferred.difference(hypo.state.trashSet))
+
+			// NOTE: symmetric = true?
+			thought.id(infer = true) match
+				case None if state.deck(order).id().exists(state.isInverted) =>
+					// println(s"not known orange! $order")
+				case None =>
+					links.foreach: link =>
+						val orders = link.getOrders
+						if orders.contains(order) && orders.forall(o => o == order || played.contains(o)) then
+							hypo = link.promise.fold(hypo): id =>
+								if !hypo.state.isPlayable(id) then
+									// Log.warn(s"tried to add linked ${state.logId(id)} ($order) onto hypo stacks, but they were at ${hypo.state.playStacks} $played ($name)")
+									hypo
+								else
+									linkedPlays += 1
+									hypo.withState(_.withPlay(id))
+
+					unknownPlays = unknownPlays.incl(order)
+					played = played.incl(order)
+
+				case Some(id) =>
+					if hypo.state.isPlayable(id) then
+						val playAction = PlayAction(holder, order, Some(id))
+
+						val level = Logger.level
+						Logger.setLevel(LogLevel.Error.min(level))
+
+						hypo = hypo.onPlay(playAction)
+							.pipe(ops.refreshAfterPlay(hypo, _, playAction))
+
+						Logger.setLevel(level)
+						played = played.incl(order)
+					else
+						// Log.warn(s"tried to add ${state.logId(id)} ($order) onto hypo stacks, but they were at ${hypo.state.playStacks} $played ($name)")
+						attempted = attempted.incl(order)
+
+			hypo = hypo.withState(s => s.copy(hands = s.hands.updated(holder, s.hands(holder).filter(_ != order))))
+
+		var changed = true
+
+		while changed do
+			changed = false
+
+			loop(0, _ < state.numPlayers, _ + 1): i =>
+				val playables =
+					val normalPlays =
+						if game.goodTouch then
+							player.thinksPlayables(hypo, i, excludeTrash = true)
+						else
+							player.obviousPlayables(hypo, i)
+
+					if !state.variant.inverted then
+						normalPlays
+					else
+						val invertedPlays =
+							player.thinksTrash(hypo, i).filter: o =>
+								// This player knows that the card is inverted
+								player.thoughts(o).id().exists(state.isInverted)
+
+						normalPlays ++ invertedPlays
+
+				val it = playables.iterator
+
+				while (it.hasNext && !changed) do
+					val o = it.next()
+					if !played.contains(o) && !attempted.contains(o) && hypo.state.hasConsistentInfs(thoughts(o), hypo.me) then
+						play(o)
+						changed = true
+
+			player.playLinks.foreach: link =>
+				val allPlayed = link.orders.forall(played.contains)
+
+				if allPlayed && !played.contains(link.target) && state.heldOrders.contains(link.target) then
+					val order = link.target
+					val id = state.deck(order).id()
+
+					if id.isEmpty || state.isUseful(id.get) then
+						play(link.target)
+
+		HypoInfo(
+			stacks = hypo.state.playStacks,
+			unknownPlays = unknownPlays,
+			plays = played,
+			linkedPlays = linkedPlays
+		)
+
 	/** Returns a new Player with the hypo stacks (and hypo plays, unknown plays, etc.) updated based on current information. */
 	def updateHypoStacks[G <: Game](game: G)(using ops: GameOps[G]): Player =
 		if this.dirty.isEmpty then this else
-			var hypo =
-				if isCommon then
-					ops.copyWith(game, GameUpdates(noRecurse = Some(true), common = Some(this)))
-				else
-					ops.copyWith(game, GameUpdates(noRecurse = Some(true), players = Some(game.players.updated(playerIndex, this))))
-			.pipe(ops.cleanHypo)
+			val unread = Lazy[HypoInfo](throw IllegalStateException("read an old hypo"))
+			val player = copy(hypo = unread)
+			val snapshot = ops.copyWith(game, GameUpdates(
+				common = Some(game.common.copy(hypo = unread)),
+				players = Some(game.players.map(_.copy(hypo = unread)))
+			))
+			copy(hypo = Lazy(player.computeHypoInfo(snapshot)))
 
-			var unknownPlays = FastBitSet.empty
-			var played = FastBitSet.empty
-			var attempted = FastBitSet.empty
-			var linkedPlays = 0
-
-			def player = if isCommon then hypo.common else hypo.players(playerIndex)
-			def state = hypo.state
-
-			def play(order: Int) =
-				val holder = hypo.state.holderOf(order)
-				val thought =
-					val t = player.thoughts(order)
-					// Elim isn't run after playing each card, so we have to manually remove the trash ids
-					t.copy(inferred = t.inferred.difference(hypo.state.trashSet))
-
-				// NOTE: symmetric = true?
-				thought.id(infer = true) match
-					case None if state.deck(order).id().exists(state.isInverted) =>
-						// println(s"not known orange! $order")
-					case None =>
-						links.foreach: link =>
-							val orders = link.getOrders
-							if orders.contains(order) && orders.forall(o => o == order || played.contains(o)) then
-								hypo = link.promise.fold(hypo): id =>
-									if !hypo.state.isPlayable(id) then
-										// Log.warn(s"tried to add linked ${state.logId(id)} ($order) onto hypo stacks, but they were at ${hypo.state.playStacks} $played ($name)")
-										hypo
-									else
-										linkedPlays += 1
-										hypo.withState(_.withPlay(id))
-
-						unknownPlays = unknownPlays.incl(order)
-						played = played.incl(order)
-
-					case Some(id) =>
-						if hypo.state.isPlayable(id) then
-							val playAction = PlayAction(holder, order, Some(id))
-
-							val level = Logger.level
-							Logger.setLevel(LogLevel.Error.min(level))
-
-							hypo = hypo.onPlay(playAction)
-								.pipe(ops.refreshAfterPlay(hypo, _, playAction))
-
-							Logger.setLevel(level)
-							played = played.incl(order)
-						else
-							// Log.warn(s"tried to add ${state.logId(id)} ($order) onto hypo stacks, but they were at ${hypo.state.playStacks} $played ($name)")
-							attempted = attempted.incl(order)
-
-				hypo = hypo.withState(s => s.copy(hands = s.hands.updated(holder, s.hands(holder).filter(_ != order))))
-
-			var changed = true
-
-			while changed do
-				changed = false
-
-				loop(0, _ < state.numPlayers, _ + 1): i =>
-					val playables =
-						val normalPlays =
-							if game.goodTouch then
-								player.thinksPlayables(hypo, i, excludeTrash = true)
-							else
-								player.obviousPlayables(hypo, i)
-
-						if !state.variant.inverted then
-							normalPlays
-						else
-							val invertedPlays =
-								player.thinksTrash(hypo, i).filter: o =>
-									// This player knows that the card is inverted
-									player.thoughts(o).id().exists(state.isInverted)
-
-							normalPlays ++ invertedPlays
-
-					val it = playables.iterator
-
-					while (it.hasNext && !changed) do
-						val o = it.next()
-						if !played.contains(o) && !attempted.contains(o) && hypo.state.hasConsistentInfs(thoughts(o), hypo.me) then
-							play(o)
-							changed = true
-
-				player.playLinks.foreach: link =>
-					val allPlayed = link.orders.forall(played.contains)
-
-					if allPlayed && !played.contains(link.target) && state.heldOrders.contains(link.target) then
-						val order = link.target
-						val id = state.deck(order).id()
-
-						if id.isEmpty || state.isUseful(id.get) then
-							play(link.target)
-
-			this.copy(
-				hypoStacks = hypo.state.playStacks,
-				unknownPlays = unknownPlays,
-				hypoPlays = played,
-				linkedPlays = linkedPlays
-			)
 
 object Player:
 	def apply(
@@ -631,7 +669,12 @@ object Player:
 			playerIndex = playerIndex,
 			name = name,
 			allPossible = allPossible,
-			hypoStacks = hypoStacks,
 			isCommon = playerIndex == -1,
-			certainMap = CertainMapEntry.filledArray(allPossible.length)
+			certainMap = CertainMapEntry.filledArray(allPossible.length),
+			hypo = Lazy(HypoInfo(
+				stacks = hypoStacks,
+				unknownPlays = FastBitSet.empty,
+				plays = FastBitSet.empty,
+				linkedPlays = 0
+			))
 		)

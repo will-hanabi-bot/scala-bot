@@ -198,6 +198,7 @@ case class ConfigState(
 	leaveReplayIfOnlyBots: Boolean = true,
 	leavePregameIfOnlyBots: Boolean = true,
 	fastMode: Boolean = false,
+	mode2p: Boolean = false,
 	convention: Convention = Convention.Reactor
 )
 
@@ -213,9 +214,9 @@ case class BotClient(
 
 	private def newGameFromSettings(tID: Int, state: State, convention: Convention): Game =
 		convention match
-			case Convention.Reactor       => Reactor(tID, state, inProgress = true)
-			case Convention.RefSieve      => RefSieve(tID, state, inProgress = true)
-			case Convention.HGroup(level) => HGroup(tID, state, inProgress = true, level = level)
+			case Convention.Reactor               => Reactor(tID, state, inProgress = true)
+			case Convention.RefSieve              => RefSieve(tID, state, inProgress = true)
+			case Convention.HGroup(level, mode2p) => HGroup(tID, state, inProgress = true, level = level, mode2p = mode2p)
 
 	private def writeInfoNote(tID: Int, notes: Vector[String], game: Game, convention: Convention): IO[Game] =
 		val note = infoNote(convention)
@@ -541,7 +542,7 @@ case class BotClient(
 							case Some(t) => sendCmd("tableJoin", ujson.Obj("tableId" -> t.id))
 							case None => sendPM(who, "Could not join, as you are not in a room.")
 					case Some(_) =>
-						sendPM(who, "Could not join, as this bot is already in another room.")
+						sendPM(who, "Could not join, as this bot is already in a room.")
 
 		else if msg.startsWith("/rejoin") then
 			gameRef.get.flatMap:
@@ -587,14 +588,13 @@ case class BotClient(
 			sendHelp(who)
 
 		else if msg.startsWith("/analyze") then
-			val pattern = """/analyze (\d+) (\w+) ?(\d+)?""".r
+			val pattern = """/analyze (\d+) (.*)""".r
 
 			msg match
-				case pattern(id, conv, level) if conv != null && Convention.from(conv).isRight =>
+				case pattern(id, conv) if conv != null && Convention.from(conv).isRight =>
 					val args = List(
 						Some(s"id=$id"),
-						Some(s"convention=$conv"),
-						Option.when(level != null)(s"level=$level")
+						Some(s"convention=$conv")
 					).flatten
 
 					val analyzeIO = IO.blocking(fetchAnalyzeGame(args))
@@ -615,15 +615,7 @@ case class BotClient(
 				sendPM(who, s"Fast mode is now ${if fastMode then "on" else "off"}.")
 
 		else if msg.startsWith("/doc") then
-			configRef.get.flatMap: config =>
-				config.convention match
-					case Convention.Reactor =>
-						sendPM(who, "Reactor 1.0: https://hanabi.wiki/conventions/reactor-1")
-					case Convention.RefSieve =>
-						sendPM(who, "General RS: https://hackmd.io/Ui6LXAK3TdC7AKSDcN20PQ") *>
-						sendPM(who, "2P RS: https://willflame14.github.io/rs-docs/intro")
-					case Convention.HGroup(level) =>
-						sendPM(who, "H-Group: https://hanabi.github.io/reference")
+			sendPM(who, "Not all conventions are implemented. See https://github.com/will-hanabi-bot/scala-bot/blob/master/CONVENTIONS.md for details and links to the docs.")
 
 		else if msg.startsWith("/bugreport") then
 			sendPM(who, s"The bots aren't perfect! Please report bugs on the issue tracker: https://github.com/will-hanabi-bot/scala-bot/issues")
@@ -709,7 +701,7 @@ case class BotClient(
 					case Right(c) => configRef.updateAndGet(_.copy(convention = c)).flatMap: config =>
 						reply(s"Currently playing with $c conventions.${if config.fastMode then " [fast mode]" else ""}") *> {
 							c match
-								case Convention.HGroup(level) if level >= Level.Context =>
+								case Convention.HGroup(level, _) if level >= Level.Context =>
 									reply("Above level 11, the bot plays with minimal context: only stale 1s after early game and explicit focus inversion.")
 								case _ => IO.unit
 						}
