@@ -1,7 +1,7 @@
 package tests.hgroup.level5
 
 import scala_bot.basics._
-import scala_bot.test.{hasInfs, hasStatus, Player, setup, takeTurn, TestVariant}, Player._
+import scala_bot.test.{fullyKnown, hasInfs, hasStatus, Player, setup, takeTurn, TestVariant}, Player._
 import scala_bot.hgroup.{FStatus, HGroup}
 
 import scala_bot.utils.{pipe, tap}
@@ -102,8 +102,57 @@ class General extends munit.FunSuite:
 		hasInfs(game, None, Bob, 4, Vector("y3", "g3"))
 
 		// Donald gave a finesse that depends on Alice playing first,
-		// so Bob is still finessed.
+		// so Donald is still finessed.
 		hasStatus(game, Donald, 1, CardStatus.Finessed)
+
+	test("understands a delayed finesse starting with two known plays"):
+		val game = setup(HGroup.atLevel(5), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r2", "g2", "y2", "g4"),
+			Vector("g3", "r1", "y2", "g5"),
+			Vector("r1", "b1", "p2", "b4")
+		),
+			init =
+				fullyKnown[HGroup](Alice, 4, "g1") andThen
+				fullyKnown[HGroup](Bob, 2, "g2")
+		)
+		.pipe(takeTurn("Alice clues red to Bob"))
+		.tap: g =>
+			hasStatus(g, Donald, 1, CardStatus.Finessed)
+		.pipe(takeTurn("Bob clues 5 to Cathy"))
+		.pipe(takeTurn("Cathy clues 5 to Alice (slot 3)"))
+		.pipe(takeTurn("Donald clues 4 to Bob"))
+
+		// Cathy is finessed on g3 via Alice's known g1 -> Bob's known g2 -> Cathy's g3 -> Bob's g4.
+		hasStatus(game, Cathy, 1, CardStatus.Finessed)
+		hasInfs(game, None, Bob, 4, Vector("g4"))
+
+		// Both Alice and Bob play in turn order to unlock Cathy's finesse, so Donald is still finessed.
+		hasStatus(game, Donald, 1, CardStatus.Finessed)
+
+	test("doesn't treat an unplayable known connection as an important finesse"):
+		val game = setup(HGroup.atLevel(5), Vector(
+			Vector("xx", "xx", "xx", "xx"),
+			Vector("r2", "g1", "y2", "g3"),
+			Vector("y1", "r1", "y2", "b4"),
+			Vector("r1", "b1", "p2", "g4")
+		),
+			init = fullyKnown[HGroup](Alice, 4, "g2")
+		)
+		.pipe(takeTurn("Alice clues red to Bob"))
+		.tap: g =>
+			hasStatus(g, Donald, 1, CardStatus.Finessed)
+		.pipe(takeTurn("Bob clues 5 to Alice (slot 3)"))
+		.pipe(takeTurn("Cathy discards b4", "p4"))
+		.pipe(takeTurn("Donald clues 3 to Bob"))
+
+		// Bob is finessed on g1 -> Alice's known g2 -> Bob's g3.
+		hasStatus(game, Bob, 2, CardStatus.Finessed)
+		hasInfs(game, None, Bob, 4, Vector("g3"))
+
+		// Alice's known g2 is not yet playable (it waits on Bob's g1), so Alice could have given the finesse herself.
+		// Donald's clue is therefore not an important finesse and does not defer his own finesse.
+		hasStatus(game, Donald, 1, CardStatus.None)
 
 	test("understands a fake delayed finesse"):
 		val game = setup(HGroup.atLevel(5), Vector(
