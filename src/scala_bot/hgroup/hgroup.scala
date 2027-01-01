@@ -1327,6 +1327,10 @@ object HGroup:
 			else
 				Seq(PerformAction.tryDiscard(game, expectedDc))
 
+		def findAllPlays(game: HGroup, playerIndex: Int, infer: Boolean = false) =
+			game.players(playerIndex).thinksPlayables(game, playerIndex, excludeTrash = true).map: order =>
+				PerformAction.tryPlay(game, order)
+
 		def evalAction(game: HGroup, action: Action): Double =
 			_evalAction(game, action)
 

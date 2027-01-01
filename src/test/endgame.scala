@@ -335,7 +335,10 @@ class Endgame extends munit.FunSuite:
 				assertEquals(winrate, Frac.one)
 				assert(perform match
 					case p: PerformAction.Colour => p.receiver == Bob.ordinal
-					case _ => false
+					case p: PerformAction.Rank   => p.receiver == Bob.ordinal && p.value == 5
+					case p =>
+						println(s"chose ${p.fmt(game)} instead of cluing colour/5 to Bob!")
+						false
 				)
 
 	test("tries bombing slot 1 in the final round"):

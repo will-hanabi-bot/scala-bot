@@ -4,7 +4,7 @@
 //> using javaOpt -Xms128m -Xmx192m -Xss256k -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=64m -XX:+UseSerialGC
 //> using dep com.softwaremill.sttp.client4::core:4.2.0
 //> using dep com.softwaremill.sttp.client4::cats:4.2.0
-//> using dep org.typelevel::cats-effect:3.7.1
+//> using dep org.typelevel::cats-effect:3.7.2
 //> using dep com.lihaoyi::upickle:4.4.3
 //> using dep com.lihaoyi::requests:0.9.3
 //> using dep org.scala-lang.modules::scala-parallel-collections:1.3.0
@@ -66,7 +66,9 @@ object main extends IOApp:
 		val username = env.lift(s"HANABI_USERNAME$index")
 			.getOrElse(throw new IllegalStateException(s"Missing HANABI_USERNAME$index env variable!"))
 		val password = env.lift(s"HANABI_PASSWORD$index")
-			.getOrElse(throw new IllegalStateException(s"Missing HANABI_USERNAME$index env variable!"))
+			.getOrElse(throw new IllegalStateException(s"Missing HANABI_PASSWORD$index env variable!"))
+
+		val owner = env.lift(s"OWNER").getOrElse(throw new IllegalStateException(s"Missing OWNER env variable!"))
 
 		val leaveReplayIfOnlyBots = env.getOrElse("HANABI_LEAVE_REPLAY_IF_ONLY_BOTS", "1") == "1"
 
@@ -115,7 +117,7 @@ object main extends IOApp:
 				gameRef  <- Ref.of[IO, Option[Game]](None)
 				sessionRef <- Ref.of[IO, SessionState](SessionState())
 				configRef <- Ref.of[IO, ConfigState](ConfigState(leaveReplayIfOnlyBots = leaveReplayIfOnlyBots))
-				client   = BotClient(wsQueue, gameRef, sessionRef, configRef)(using runtime)
+				client   = BotClient(wsQueue, gameRef, sessionRef, configRef, owner)(using runtime)
 				console  <- spawnConsole(consoleQ, client, username)
 				_        <- IO { Variant.init() }
 				_        <- (console.join, receive(client), senderLoop(wsQueue), heartbeat).parTupled

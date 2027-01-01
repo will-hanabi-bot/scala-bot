@@ -465,32 +465,23 @@ case class EndgameSolver[G <: Game](
 			if urgentAction.isDefined then
 				return Seq(urgentAction.get)
 
-			val playables =
-				if infer || game.goodTouch || state.endgameTurns.isDefined then
-					game.players(playerTurn).thinksPlayables(game, playerTurn, excludeTrash = true)
-				else
-					game.players(playerTurn).obviousPlayables(game, playerTurn)
+			val playPerforms = ops.findAllPlays(game, playerTurn, infer = infer)
 
 			val yoloActions =
 				val slot1 = state.hands(playerTurn)(0)
 				val poss = game.players(playerTurn).thoughts(slot1).possibilities
 
 				// Allow bombing slot 1 as a last resort when no plays and a playable card could be in slot 1
-				if state.endgameTurns.isDefined && playables.isEmpty && poss.intersect(state.playableSet).nonEmpty then
+				if state.endgameTurns.isDefined && playPerforms.isEmpty && poss.intersect(state.playableSet).nonEmpty then
 					tryAction(PerformAction.tryPlay(game, slot1), intended = Some(PerformAction.Play(slot1))).toSeq
 				else
 					Nil
 
-			val playActions = playables.map: order =>
+			val playActions = playPerforms.flatMap: perform =>
 				if Instant.now.isAfter(deadline) then
 					break(Nil)
 
-				state.deck(order).id() match
-					case None =>
-						throw new Error(s"can't identify $order ${game.players(playerTurn).thoughts(order)}")
-						None
-					case _ => tryAction(PerformAction.tryPlay(game, order), intended = Some(PerformAction.Play(order)))
-			.flatten
+				tryAction(perform, intended = Some(PerformAction.Play(perform.getOrder)))
 
 			val defaultClue = PerformAction.Rank(0, 0)
 			val tooManyClues = state.numPlayers > 2 &&
@@ -523,14 +514,15 @@ case class EndgameSolver[G <: Game](
 			val ignoreDc = effPace == 0 ||
 				state.clueTokens == 8 ||
 				{
-					state.variant.name == "No Variant" && playables.exists: p =>
-						game.players(playerTurn).thoughts(p).id(infer = true).exists: id =>
+					state.variant.name == "No Variant" && playPerforms.exists: p =>
+						val order = p.getOrder
+						game.players(playerTurn).thoughts(order).id(infer = true).exists: id =>
 							// Always play a 5 over dc
 							id.rank == 5 ||
-							(state.hands(playerTurn).exists(o => o != p && state.deck(o).clued && game.common.thoughts(o).possible.difference(state.criticalSet).isEmpty) && {
+							(state.hands(playerTurn).exists(o => o != order && state.deck(o).clued && game.common.thoughts(o).possible.difference(state.criticalSet).isEmpty) && {
 								state.isCritical(id) ||
 								// Always play a duped card in hand over dc
-								state.hands(playerTurn).exists(o => o != p && game.players(playerTurn).thoughts(o).matches(id, infer = true))
+								state.hands(playerTurn).exists(o => o != order && game.players(playerTurn).thoughts(o).matches(id, infer = true))
 							})
 				}
 				|| {

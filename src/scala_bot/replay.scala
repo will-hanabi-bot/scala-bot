@@ -117,7 +117,7 @@ object replay extends IOApp:
 				gameRef  <- Ref.of[IO, Option[Game]](Some(game))
 				sessionRef <- Ref.of[IO, SessionState](SessionState())
 				configRef <- Ref.of[IO, ConfigState](ConfigState())
-				client = BotClient(wsQueue, gameRef, sessionRef, configRef)(using runtime)
+				client = BotClient(wsQueue, gameRef, sessionRef, configRef, owner = "")(using runtime)
 				console  <- spawnConsole(consoleQ, client, username = "bot-replay")
 				_ <- console.join
 			yield (ExitCode.Success)

@@ -42,7 +42,7 @@ case class Reactor(
 	rewindDepth: Int = 0,
 	inProgress: Boolean = false,
 
-	zcsTurn: Option[Int] = None
+	zcsTurns: Vector[Option[Int]]
 ) extends Game:
 	val goodTouch = false
 
@@ -90,7 +90,7 @@ case class Reactor(
 			meta(_).status == CardStatus.CalledToDiscard
 		.orElse:
 			state.hands(playerIndex).find: order =>
-				zcsTurn.forall(_ >= state.deck(order).turnDrawn) &&
+				zcsTurns(playerIndex).forall(_ >= state.deck(order).turnDrawn) &&
 				!state.deck(order).clued &&
 				(meta(order).status == CardStatus.None || meta(order).status == CardStatus.PermissionToDiscard)
 
@@ -165,7 +165,8 @@ object Reactor:
 			deckIds = Vector.fill(state.variant.totalCards)(None),
 			future = Vector.fill(state.variant.totalCards)(state.allIds),
 			lastActions = Vector.fill(state.numPlayers)(None),
-			inProgress = inProgress
+			inProgress = inProgress,
+			zcsTurns = Vector.fill(state.numPlayers)(None)
 		)
 
 	def apply(tableID: Int, state: State, inProgress: Boolean) =
@@ -184,9 +185,6 @@ object Reactor:
 					game.meta(urgent).cleared.reason(game.state.turnCount))
 
 				game.copy(common = newCommon, meta = newMeta)
-
-	private def resetZcs(game: Reactor) =
-		game.copy(zcsTurn = None)
 
 	given GameOps[Reactor] with
 		def copyWith(game: Reactor, updates: GameUpdates) =
@@ -237,7 +235,8 @@ object Reactor:
 				inProgress = game.inProgress,
 				deckIds = if keepDeck then game.deckIds else Vector.fill(game.state.variant.totalCards)(None),
 				future = if keepDeck then game.future else Vector.fill(game.state.variant.totalCards)(game.state.allIds),
-				lastActions = Vector.fill(game.state.numPlayers)(None)
+				lastActions = Vector.fill(game.state.numPlayers)(None),
+				zcsTurns = Vector.fill(game.state.numPlayers)(None)
 			)
 
 		def interpretClue(prev: Reactor, game: Reactor, action: ClueAction): Reactor =
@@ -316,13 +315,20 @@ object Reactor:
 				eliminatedGame.meta(o).status == CardStatus.CalledToPlay
 
 			eliminatedGame
-				.when(_ => playsAfterElim.size < signalledPlays.size): g =>
-					Log.warn(s"lost play signal on ${signalledPlays.filter(!playsAfterElim.contains(_))} after elim!")
-					g.withMove(ClueInterp.Mistake, overwrite = true)
-				.when(_ => prev.state.canClue):
-					resetZcs
-				.when(!_.state.canClue):
-					_.copy(zcsTurn = Some(state.turnCount))
+				.pipe: g =>
+					if playsAfterElim.size < signalledPlays.size then
+						Log.warn(s"lost play signal on ${signalledPlays.filter(!playsAfterElim.contains(_))} after elim!")
+						g.withMove(ClueInterp.Mistake, overwrite = true)
+					else if unacceptableClue(prev, g, action) then
+						g.withMove(ClueInterp.Mistake, overwrite = true)
+					else
+						g
+				.when(!_.state.canClue): g =>
+					g.copy(zcsTurns =
+						(0 until g.state.numPlayers).foldLeft(g.zcsTurns): (acc, i) =>
+							if acc(i).isDefined then acc else
+								acc.updated(i, Some(state.turnCount))
+					)
 				.copy(nextInterp = None)
 
 		def interpretDiscard(prev: Reactor, game: Reactor, action: DiscardAction): Reactor =
@@ -404,7 +410,6 @@ object Reactor:
 									Log.highlight(Console.CYAN, s"${state.names(playerIndex)} discarded slot 1 while having ctd, removing!")
 									g2.withMeta(prev.chop(playerIndex).get)(_.copy(status = CardStatus.None))
 				.elim()
-				.when(_ => prev.state.canClue)(resetZcs)
 
 		def interpretPlay(prev: Reactor, game: Reactor, action: PlayAction): Reactor =
 			val PlayAction(playerIndex, order, id) = action
@@ -420,7 +425,6 @@ object Reactor:
 									reactPlay(prev, g, playerIndex, order, wc)
 							case None => g.withMove(PlayInterp.None)
 					.elim()
-					.when(_ => prev.state.canClue)(resetZcs)
 
 		def updateTurn(game: Reactor, action: TurnAction): Reactor =
 			val currentPlayerIndex = action.currentPlayerIndex
@@ -466,6 +470,13 @@ object Reactor:
 							g.withMeta(chop)(_.copy(status = CardStatus.PermissionToDiscard))
 						else
 							g
+				.when(g => g.state.canClue && g.zcsTurns.exists(_.isDefined)): g =>
+					// current player has a clue, so everyone else loses zcs
+					g.copy(zcsTurns =
+						(0 until state.numPlayers).foldLeft(g.zcsTurns): (acc, i) =>
+							if i == currentPlayerIndex then acc else
+								acc.updated(i, None)
+					)
 				.elim()
 
 		def takeAction(game: Reactor): IO[PerformAction] =
@@ -499,7 +510,7 @@ object Reactor:
 						wc.reacter == state.ourPlayerIndex && wc.receiver != nextPlayerIndex
 					&&
 					!game.common.obviousLoaded(game, nextPlayerIndex) &&
-					game.copy(zcsTurn = None).chop(nextPlayerIndex).exists: o =>
+					game.chop(nextPlayerIndex).exists: o =>
 						state.deck(o).id().exists: id =>
 							state.isCritical(id) &&
 							!(state.isInverted(o) && state.isPlayable(id))
@@ -680,6 +691,31 @@ object Reactor:
 				game.players(playerIndex).lockedDiscard(game.state, playerIndex)
 
 			List(PerformAction.Discard(target))
+
+		def findAllPlays(game: Reactor, playerIndex: Int, infer: Boolean = false) =
+			val playables =
+				if infer || game.state.endgameTurns.isDefined then
+					game.players(playerIndex).thinksPlayables(game, playerIndex, excludeTrash = true)
+				else
+					game.players(playerIndex).obviousPlayables(game, playerIndex)
+
+			val level = Logger.level
+			Logger.setLevel(LogLevel.Off)
+
+			val allPlays = playables.flatMap: order =>
+				val action = PlayAction(playerIndex, order)
+				val valid =
+					game.waiting.isEmpty || {
+						Log.highlight(Console.GREEN, s"===== Predicting value for ${action.fmt(game.state)} =====")
+						val hypoGame = game.simulate(action)
+						hypoGame.lastMove != Some(PlayInterp.Mistake)
+					}
+
+				Option.when(valid):
+					PerformAction.tryPlay(game, order)
+
+			Logger.setLevel(level)
+			allPlays
 
 		def evalAction(game: Reactor, action: Action): Double =
 			_evalAction(game, action)

@@ -169,11 +169,10 @@ def advance(orig: HGroup, game: HGroup, offset: Int): Double =
 					val value = advance(orig, advancedGame, offset + 1)
 					if player.thoughts(order).id(infer = true).isDefined then Left(value) else Right(value)
 
-				val maxPlay = math.min(knownPlays.maxOption.getOrElse(99.9), unknownPlays.minOption.getOrElse(99.9))
-
 				if unknownBadPlay then
 					(knownPlays ++ unknownPlays).min
 				else
+					val maxPlay = math.min(knownPlays.maxOption.getOrElse(99.9), unknownPlays.minOption.getOrElse(99.9))
 					val sdcmValue =
 						val canSdcm =
 							state.clueTokens < 8 &&
@@ -482,10 +481,10 @@ def evalState(prev: State, state: State, inEndgame: Boolean, offset: Int): Doubl
 	val clueVal: Double =
 		if inEndgame then 0.1 * state.clueTokens else
 			state.clueTokens match
-			case 0 					 => 0
-			case _ if !state.canClue => 0
-			case c if c > 6 		 => 3 + (c - 6) * 0.25
-			case c 					 => c / 2.0
+				case 0 					 => 0
+				case _ if !state.canClue => 0
+				case c if c > 6 		 => 3 + (c - 6) * 0.25
+				case c 					 => c / 2.0
 
 	val scoreLoss = prev.maxScore - state.maxScore
 	val dcCritVal = if scoreLoss == 0 then 0 else -15 - scoreLoss
@@ -511,7 +510,7 @@ def evalGame(orig: HGroup, game: HGroup, offset: Int): Double =
 		Log.warn(s"back to us with zero clues and locked!")
 		return -10
 
-	val stateVal = evalState(orig.state, state, inEndgame = orig.inEndgameState, offset)
+	val stateVal = evalState(orig.state, state, orig.inEndgameState, offset)
 
 	val futureVal = (if orig.inEarlyGame then 1.5 else 1) * game.common.hypoPlays.summing: order =>
 		game.me.thoughts(order).id(infer = true) match

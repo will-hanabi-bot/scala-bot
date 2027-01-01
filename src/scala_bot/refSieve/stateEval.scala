@@ -8,87 +8,53 @@ def getResult(game: RefSieve, hypo: RefSieve, action: ClueAction): Double =
 	val (common, state) = (game.common, game.state)
 	val ClueAction(giver, receiver, orders, clue) = action
 
+	if hypo.lastMove == Some(ClueInterp.Mistake) then
+		return -100
+
 	val (newTouched, fill, elim) = elimResult(game, hypo, hypo.state.hands(receiver), orders)
-	val (badTouch, trash, _) = badTouchResult(game, hypo, action)
+	val (badTouch, _, _) = badTouchResult(game, hypo, action)
 	val (_, playables) = playablesResult(game, hypo)
 
 	val revealedTrash = hypo.common.thinksTrash(hypo, receiver).count: o =>
 		hypo.state.deck(o).clued && !common.thinksTrash(game, receiver).contains(o)
 
-	val newPlayables = state.heldOrders.filter: o =>
-		hypo.gainedStatus(game, o, CardStatus.CalledToPlay) ||
-		hypo.gainedStatus(game, o, CardStatus.Finessed) ||
-		(hypo.gainedStatus(game, o, CardStatus.DragToPlay) && !state.isInverted(o)) ||
-		(hypo.gainedStatus(game, o, CardStatus.CalledToDiscard) && state.isInverted(o))
+	// Previously-unclued playables whose copies are already touched
+	val dupedPlayables = hypo.me.hypoPlays.count: p =>
+		!state.deck(p).clued &&
+		state.heldOrders.excl(p).exists: o =>
+			game.isTouched(o) && state.deck(o).matches(state.deck(p))
 
-	val badPlayable = newPlayables.find: o =>
-		!state.isInverted(o) &&
-		!(hypo.me.hypoPlays.contains(o) || (game.inEndgamePace && state.deck(o).id().exists(state.isPlayable)))
+	val goodTouch: Double =
+		if badTouch.size > newTouched.length then
+			-badTouch.size
+		else
+			List(0.0, 0.5, 0.51, 0.52, 0.53, 0.54)(newTouched.length - badTouch.size)
 
-	badPlayable match
-		case Some(badPlay) =>
-			Log.warn(s"clue ${clue.fmt(state, receiver)} results in ${state.logId(badPlay)} ${badPlay} looking playable! ${hypo.me.hypoPlays.fmt}")
-			return -100
-		case None => ()
+	val lockedTouch = if state.numPlayers == 2 && game.common.thinksLocked(game, state.nextPlayerIndex(receiver)) then
+		state.hands(receiver).summing: o =>
+			val card = hypo.state.deck(o)
+			if card.clued then 0 else card.id().fold(0.0): id =>
+				if state.isCritical(id) then
+					-0.2
+				else if id.rank == 2 then
+					-0.1
+				else
+					0
+	else 0
+
+	val playablesS = playables.map(state.logId(_)).mkString(", ")
+	Log.info(s"good touch: $goodTouch, playables: [$playablesS], duped: $dupedPlayables, trash: $revealedTrash, fill: ${fill.length}, elim: ${elim.length}, bad touch: $badTouch, locked: $lockedTouch, ${hypo.lastMove}")
+
+	val value = goodTouch +
+		(playables.length * 0.5 - dupedPlayables) +
+		(if game.inEndgameState then 0.01 else 0.1) * revealedTrash +
+		(if game.inEndgameState then 0.2 else 0.1) * fill.length +
+		(if game.inEndgameState then 0.1 else 0.05) * elim.length +
+		lockedTouch
 
 	hypo.lastMove match
-		case Some(ClueInterp.Play) if playables.isEmpty && !game.inEndgamePace =>
-			Log.warn(s"clue ${clue.fmt(state, receiver)} looks like ref play but gets no playables!")
-			-100
-		case Some(ClueInterp.Reveal) if playables.isEmpty && trash.nonEmpty && trash.forall(state.deck(_).clued) =>
-			Log.warn(s"clue ${clue.fmt(state, receiver)} only reveals new trash but isn't a trash push!")
-			-100
-		case Some(i) if i != ClueInterp.Fix && badTouch.nonEmpty && newTouched.forall(badTouch.contains) && playables.isEmpty =>
-			Log.warn(s"clue ${clue.fmt(state, receiver)} only bad touches and gets no playables! ${common.hypoPlays}")
-			-100
-		case _ =>
-			// Previously-unclued playables whose copies are already touched
-			val dupedPlayables = hypo.me.hypoPlays.count: p =>
-				!state.deck(p).clued &&
-				state.heldOrders.excl(p).exists: o =>
-					game.isTouched(o) && state.deck(o).matches(state.deck(p))
-
-			val goodTouch: Double =
-				if badTouch.size > newTouched.length then
-					-badTouch.size
-				else
-					List(0.0, 0.125, 0.25, 0.35, 0.45, 0.55)(newTouched.length - badTouch.size)
-
-			val untouchedPlays = playables.count(!hypo.state.deck(_).clued)
-
-			val lockedTouch = if state.numPlayers == 2 && game.common.thinksLocked(game, state.nextPlayerIndex(receiver)) then
-				state.hands(receiver).summing: o =>
-					val card = hypo.state.deck(o)
-					if card.clued then 0 else card.id().fold(0.0): id =>
-						if state.isCritical(id) then
-							-0.2
-						else if id.rank == 2 then
-							-0.1
-						else
-							0
-			else 0
-
-			val playablesS = playables.map(state.logId(_)).mkString(", ")
-			Log.info(s"good touch: $goodTouch, playables: $playablesS, duped: $dupedPlayables, trash: $revealedTrash, fill: ${fill.length}, elim: ${elim.length}, bad touch: $badTouch, locked: $lockedTouch, ${hypo.lastMove}")
-
-			val value = goodTouch +
-				-2.0 * dupedPlayables +
-				0.2 * untouchedPlays +
-				(if game.inEndgameState then 0.01 else 0.1) * revealedTrash +
-				(if game.inEndgameState then 0.2 else 0.1) * fill.length +
-				(if game.inEndgameState then 0.1 else 0.05) * elim.length +
-				-0.1 * badTouch.size +
-				lockedTouch
-
-			hypo.lastMove match
-				case Some(ClueInterp.Mistake)  => value - 10
-				case Some(ClueInterp.Fix)      => value + 1
-				case _ => value
-
-def advanceGame(game: RefSieve, action: Action) =
-	action match
-		case clue: ClueAction => game.simulateClue(clue, log = true)
-		case _ => game.simulateAction(action)
+		case Some(ClueInterp.Fix) if !game.inEndgameState => value + 1
+		case _ => value
 
 def _forceClue(orig: RefSieve, game: RefSieve, offset: Int, only: Option[Int] = None): Double =
 	val state = game.state
@@ -112,7 +78,7 @@ def advance(orig: RefSieve, game: RefSieve, offset: Int): Double =
 	lazy val allPlayables = player.thinksPlayables(game, playerIndex)
 
 	if playerIndex == state.ourPlayerIndex || state.endgameTurns.contains(0) then
-		evalGame(orig, game)
+		evalGame(orig, game, offset)
 
 	else if urgentDc.isEmpty && allPlayables.nonEmpty then
 		val playables = allPlayables.find(meta(_).urgent) match
@@ -121,17 +87,27 @@ def advance(orig: RefSieve, game: RefSieve, offset: Int): Double =
 				// Only consider playing the leftmost of similarly-possible cards
 				!allPlayables.exists(p => p > o && common.thoughts(p).possible == common.thoughts(o).possible)
 
+		var unknownBadPlay = false
+
 		val (knownPlays, unknownPlays) = playables.partitionMap: order =>
 			val (id, action) = state.deck(order).id() match
 				case None =>     (None,     PlayAction(playerIndex, order, None))
 				case Some(id) => (Some(id), game.players(playerIndex).tryPlay(game, order, id))
 
-			Log.info(s"${state.names(playerIndex)} ${Action.gerund(action)} ${state.logId(id)}")
-			val value = advance(orig, game.simulate(action), offset + 1)
+			Log.info(s"${indent(offset)}${state.names(playerIndex)} ${Action.gerund(action)} ${state.logId(id)}")
+			val advancedGame = game.simulate(action)
 
+			if advancedGame.state.strikes > game.state.strikes || advancedGame.state.maxScore < game.state.maxScore then
+				unknownBadPlay = true
+
+			val value = advance(orig, advancedGame, offset + 1)
 			if player.thoughts(order).id(infer = true).isDefined then Left(value) else Right(value)
 
-		val playValue = math.min(knownPlays.maxOption.getOrElse(99.9), unknownPlays.minOption.getOrElse(99.9))
+		val playValue =
+			if unknownBadPlay then
+				(knownPlays ++ unknownPlays).min
+			else
+				math.min(knownPlays.maxOption.getOrElse(99.9), unknownPlays.minOption.getOrElse(99.9))
 
 		// In 2p, unlocked player may dc LH PTD rather than playing
 		if offset == 1 && state.numPlayers == 2 && game.common.thinksLocked(game, state.ourPlayerIndex) then
@@ -154,17 +130,17 @@ def advance(orig: RefSieve, game: RefSieve, offset: Int): Double =
 		if !state.canClue then
 			val lockedDc = player.lockedDiscard(state, playerIndex)
 			val action = game.players(playerIndex).tryDiscard(game, lockedDc)
-			Log.info(s"locked discard! $lockedDc")
+			Log.info(s"${indent(offset)}locked discard! $lockedDc")
 			advance(orig, game.simulate(action), offset + 1)
 		else
 			_forceClue(orig, game, offset)
 
 	else if state.clueTokens == 8 then
-		Log.info("forced clue at 8 clues!")
+		Log.info(s"${indent(offset)}forced clue at 8 clues!")
 		_forceClue(orig, game, offset)
 
 	else if game.mustClue(playerIndex) then
-		Log.info(s"forcing ${state.names(playerIndex)} to clue their Bob!")
+		Log.info(s"${indent(offset)}forcing ${state.names(playerIndex)} to clue their Bob!")
 		_forceClue(orig, game, offset, only = Some(bob))
 
 	else
@@ -180,10 +156,10 @@ def advance(orig: RefSieve, game: RefSieve, offset: Int): Double =
 			val dcValue = advance(orig, game.simulate(action), offset + 1)
 
 			if state.clueTokens < 2 || state.numPlayers == 2 then
-				Log.info(s"${state.names(playerIndex)} ${Action.gerund(action)} ${state.logId(id)}")
+				Log.info(s"${indent(offset)}${state.names(playerIndex)} ${Action.gerund(action)} ${state.logId(id)}")
 				dcValue
 			else
-				Log.info(s"${state.names(playerIndex)} ${Action.gerund(action)} ${state.logId(id)} but might clue")
+				Log.info(s"${indent(offset)}${state.names(playerIndex)} ${Action.gerund(action)} ${state.logId(id)} but might clue")
 				val clueValue = _forceClue(orig, game, offset)
 
 				val clueProb = if offset == 1 then
@@ -197,7 +173,7 @@ def advance(orig: RefSieve, game: RefSieve, offset: Int): Double =
 					0.8
 
 				if clueValue < dcValue then
-					Log.highlight(Console.CYAN, s"won't assume ${state.names(playerIndex)} will clue! too low value")
+					Log.highlight(Console.CYAN, s"${indent(offset)}won't assume ${state.names(playerIndex)} will clue! too low value")
 					dcValue
 				else
 					clueProb * clueValue + (1.0 - clueProb) * dcValue
@@ -215,18 +191,18 @@ def _evalAction(game: RefSieve, action: Action): Double =
 	val state = game.state
 
 	val (lastMove, value) = action match
-		case clue: ClueAction =>
+		case _: ClueAction =>
 			val hypoGame = game.simulate(action)
 
 			if hypoGame.lastMove == Some(ClueInterp.Mistake) then
 				(ClueInterp.Mistake, -100.0)
 			else
-				val mult = if !game.me.thinksPlayables(game, state.ourPlayerIndex).isEmpty then
-					if game.inEndgamePace then 0.1 else 0.25
-				else
-					0.5
+				// val mult = if !game.me.thinksPlayables(game, state.ourPlayerIndex).isEmpty then
+				// 	if game.inEndgamePace then 0.1 else 0.25
+				// else
+				// 	0.5
 
-				val initial = getResult(game, hypoGame, clue) * mult - 0.5
+				val initial = 0 //getResult(game, hypoGame, clue) * mult - 0.5
 				Log.info(f"initial clue value: $initial%.2f")
 
 				val value = initial + advance(game, hypoGame, 1)
@@ -298,36 +274,37 @@ def _evalAction(game: RefSieve, action: Action): Double =
 		Log.info(f"${action.fmt(state)}%s: $value%.2f ($lastMove%s)")
 		value
 
-def evalState(state: State): Double =
-	val scoreVal: Double = state.score
+def evalState(prev: State, state: State, inEndgame: Boolean, offset: Int): Double =
+	val scoreVal: Double = if inEndgame then 2 * state.score else state.score
 
-	val clueVal: Double = state.clueTokens match
-		case 0 					 => -0.5
-		case _ if !state.canClue => -0.25
-		case c if c > 6 		 => 3 + (c - 6) * 0.25
-		case c 					 => c / 2.0
+	val clueVal: Double = if inEndgame then 0.1 * state.clueTokens else
+		state.clueTokens match
+			case 0 					 => -0.5
+			case _ if !state.canClue => -0.25
+			case c if c > 6 		 => 3 + (c - 6) * 0.25
+			case c 					 => c / 2.0
 
-	val scoreLoss = state.variant.suits.length * 5 - state.maxScore
-	val dcCritVal = -20 * scoreLoss
+	val scoreLoss = prev.maxScore - state.maxScore
+	val dcCritVal = if scoreLoss == 0 then 0 else -15 - scoreLoss
 
 	val strikesVal = state.strikes match
-		case 1 => -1.5
-		case 2 => -3.5
+		case 1 => if inEndgame then -0.5 else -1.5
+		case 2 => if inEndgame then -1.5 else -3.5
 		case 3 => -100
 		case _ => 0
 
 	val paceVal = if state.pace < 0 then -10 else 0
 
-	Log.info(s"state eval: score: $scoreVal, clues: $clueVal, dc crit: $dcCritVal, strikes: $strikesVal, pace: $paceVal")
+	Log.info(s"${indent(offset)}state eval: score: $scoreVal, clues: $clueVal, dc crit: $dcCritVal, strikes: $strikesVal, pace: $paceVal")
 	scoreVal + clueVal + dcCritVal + strikesVal + paceVal
 
-def evalGame(orig: RefSieve, game: RefSieve): Double =
+def evalGame(orig: RefSieve, game: RefSieve, offset: Int): Double =
 	val state = game.state
 
 	if state.score == state.maxScore then
 		return 100
 
-	val stateVal = evalState(state)
+	val stateVal = evalState(orig.state, state, orig.inEndgameState, offset)
 
 	val futureVal = state.heldOrders.summing: order =>
 		if game.me.hypoPlays.contains(order) then
@@ -423,5 +400,5 @@ def evalGame(orig: RefSieve, game: RefSieve): Double =
 
 		if badPtd.isDefined then -5 else 0
 
-	Log.info(s"state: $stateVal, future: $futureVal, bdr: $bdrVal touch: $touchVal locked: $lockedPenalty${if endgamePenalty != 0 then s" endgame penalty: ${endgamePenalty}" else ""}${if badPtdVal != 0 then s" badPtd!" else ""}")
+	Log.info(f"${indent(offset)}state: $stateVal, future: $futureVal%.2f, bdr: $bdrVal touch: $touchVal locked: $lockedPenalty${if endgamePenalty != 0 then s" endgame penalty: ${endgamePenalty}" else ""}${if badPtdVal != 0 then s" badPtd!" else ""}")
 	stateVal + futureVal + bdrVal + touchVal + endgamePenalty + badPtdVal + lockedPenalty

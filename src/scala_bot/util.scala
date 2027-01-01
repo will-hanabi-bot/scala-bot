@@ -35,7 +35,7 @@ def indent(depth: Int) =
 
 extension [A](a: A)
 	/** Executes [[ifTrue]] if the condition is true, otherwise [[ifFalse]]. */
-	def cond(condition: A => Boolean)(ifTrue: A => A)(ifFalse: A => A): A =
+	def cond[B](condition: A => Boolean)(ifTrue: A => B)(ifFalse: A => B): B =
 		if condition(a) then ifTrue(a) else ifFalse(a)
 
 	/** Executes [[f]] if the condition is true, otherwise returns itself. */

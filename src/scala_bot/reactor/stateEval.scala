@@ -8,6 +8,9 @@ def getResult(game: Reactor, hypo: Reactor, action: ClueAction): Double =
 	val (common, state) = (game.common, game.state)
 	val ClueAction(giver, receiver, orders, clue) = action
 
+	if hypo.lastMove == Some(ClueInterp.Mistake) then
+		return -100
+
 	val (newTouched, fill, elim) = elimResult(game, hypo, hypo.state.hands(receiver), orders)
 	val (badTouch, trash, _) = badTouchResult(game, hypo, action)
 	val (_, playables) = playablesResult(game, hypo)
@@ -15,63 +18,35 @@ def getResult(game: Reactor, hypo: Reactor, action: ClueAction): Double =
 	val revealedTrash = hypo.common.thinksTrash(hypo, receiver).count: o =>
 		hypo.state.deck(o).clued && !common.thinksTrash(game, receiver).contains(o)
 
-	val newPlayables = state.heldOrders.filter: o =>
-		hypo.gainedStatus(game, o, CardStatus.CalledToPlay) ||
-		(hypo.gainedStatus(game, o, CardStatus.DragToPlay) && !state.isInverted(o)) ||
-		(hypo.gainedStatus(game, o, CardStatus.CalledToDiscard) && state.isInverted(o))
+	// Previously-unclued playables whose copies are already touched
+	val dupedPlayables = hypo.me.hypoPlays.filter: p =>
+		!state.deck(p).clued &&
+		state.heldOrders.excl(p).exists: o =>
+			game.isTouched(o) &&
+			hypo.me.thoughts(o).matches(state.deck(p))	// use our thoughts, since we may overwrte cards in endgame solving
 
-	val badPlayable = newPlayables.find(o =>
-		!(hypo.me.hypoPlays.contains(o) || (game.inEndgamePace && state.deck(o).id().exists(state.isPlayable))))
+	val dupeCount = dupedPlayables.size
 
-	badPlayable match
-		case Some(badPlay) =>
-			Log.warn(s"clue ${clue.fmt(state, receiver)} results in ${state.logId(badPlay)} ${badPlay} looking playable! ${hypo.me.hypoPlays.fmt}")
-			-100
-		case None =>
-			hypo.lastMove match
-				case Some(ClueInterp.Play) if playables.isEmpty && !game.inEndgamePace =>
-					Log.warn(s"clue ${clue.fmt(state, receiver)} looks like ref play but gets no playables!")
-					-100
-				case Some(ClueInterp.Reveal) if playables.isEmpty && trash.nonEmpty && trash.forall(state.deck(_).clued) =>
-					Log.warn(s"clue ${clue.fmt(state, receiver)} only reveals new trash but isn't a trash push!")
-					-100
-				case Some(i) if i != ClueInterp.Reactive && badTouch.nonEmpty && newTouched.forall(badTouch.contains) && playables.isEmpty =>
-					Log.warn(s"clue ${clue.fmt(state, receiver)} only bad touches and gets no playables! ${common.hypoPlays}")
-					-100
-				case _ =>
-					// Previously-unclued playables whose copies are already touched
-					val dupedPlayables = hypo.me.hypoPlays.filter: p =>
-						!state.deck(p).clued &&
-						state.heldOrders.excl(p).exists: o =>
-							game.isTouched(o) &&
-							hypo.me.thoughts(o).matches(state.deck(p))	// use our thoughts, since we may overwrte cards in endgame solving
+	val goodTouch: Double =
+		if badTouch.size > newTouched.length then
+			-badTouch.size
+		else
+			List(0.0, 0.5, 0.51, 0.52, 0.53, 0.54)(newTouched.length - badTouch.size)
 
-					val dupeCount = dupedPlayables.size
+	val playablesS = playables.map(state.logId(_)).mkString(", ")
+	Log.info(s"good touch: $goodTouch, playables: [$playablesS], duped: $dupeCount, trash: ${trash.size}, fill: ${fill.length}, elim: ${elim.length}, ${hypo.lastMove}")
 
-					val goodTouch: Double =
-						if badTouch.size > newTouched.length then
-							-badTouch.size
-						else
-							List(0.0, 0.125, 0.25, 0.35, 0.45, 0.55)(newTouched.length - badTouch.size)
+	val value = goodTouch +
+		(playables.length * 0.5 - dupeCount) +
+		0.01 * trash.size +
+		(if game.inEndgameState then 0.01 else 0.05) * revealedTrash +
+		(if game.inEndgameState then 0.1 else 0.05) * fill.length +
+		(if game.inEndgameState then 0.05 else 0.02) * elim.length
 
-					val untouchedPlays = playables.count(!hypo.state.deck(_).clued)
-
-					val playablesS = playables.map(state.logId(_)).mkString(", ")
-					Log.info(s"good touch: $goodTouch, playables: $playablesS, duped: $dupeCount, trash: ${trash.size}, fill: ${fill.length}, elim: ${elim.length}, bad touch: $badTouch, ${hypo.lastMove}")
-
-					val value = goodTouch +
-						(playables.length - 2.0 * dupeCount) +
-						0.2 * untouchedPlays +
-						(if game.inEndgameState then 0.01 else 0.05) * revealedTrash +
-						(if game.inEndgameState then 0.1 else 0.05) * fill.length +
-						(if game.inEndgameState then 0.05 else 0.02) * elim.length +
-						-0.1 * badTouch.size
-
-					hypo.lastMove match
-						case Some(ClueInterp.Mistake) => value - 10
-						case Some(ClueInterp.Fix) if !game.inEndgameState => value + 1
-						// case Some(ClueInterp.Reactive) => value + 1
-						case _ => value
+	hypo.lastMove match
+		case Some(ClueInterp.Fix) if !game.inEndgameState => value + 1
+		// case Some(ClueInterp.Reactive) => value + 1
+		case _ => value
 
 def _forceClue(orig: Reactor, game: Reactor, offset: Int): Double =
 	val state = game.state
@@ -168,7 +143,7 @@ def advance(orig: Reactor, game: Reactor, offset: Int): Double =
 
 			val dcValue =
 				if id.isEmpty then
-					if game.meta(order).status == CardStatus.PermissionToDiscard || game.zcsTurn.nonEmpty then
+					if game.meta(order).status == CardStatus.PermissionToDiscard || game.zcsTurns(playerIndex).nonEmpty then
 						-0.25
 					else
 						-1.5
@@ -201,7 +176,7 @@ def advance(orig: Reactor, game: Reactor, offset: Int): Double =
 
 			case None =>
 				val chop = game.chop(playerIndex)
-					.orElse(game.zcsTurn.map(_ => game.players(playerIndex).lockedDiscard(game.state, playerIndex))) 	// In ZCS, a player may have no valid discard while not being "locked".
+					.orElse(game.zcsTurns(playerIndex).map(_ => game.players(playerIndex).lockedDiscard(game.state, playerIndex))) 	// In ZCS, a player may have no valid discard while not being "locked".
 					.getOrElse(throw new Exception(s"Player ${state.names(playerIndex)} not locked but no chop! ${state.hands(playerIndex).map(meta(_).status)}"))
 				tryDiscard(chop, alwaysDiscard = game.chop(playerIndex).isDefined)
 
@@ -215,10 +190,12 @@ def _evalAction(game: Reactor, action: Action): Double =
 	val mistake = hypoGame.lastMove.matchesP:
 		case Some(ClueInterp.Mistake) if action.isInstanceOf[ClueAction] => true
 		case Some(DiscardInterp.Mistake) if action.isInstanceOf[DiscardAction] => true
+		case Some(PlayInterp.Mistake) if action.isInstanceOf[PlayAction] => true
 
 	def evalDc(order: Int, id: Option[Identity]) =
 		val trash = game.me.orderKt(game, order) || game.meta(order).status == CardStatus.CalledToDiscard
-		val chop = game.chop(state.holderOf(order))
+		val playerIndex = state.holderOf(order)
+		val chop = game.chop(playerIndex)
 
 		if game.inEndgameState then
 			if game.lastActions.zipWithIndex.forall((action, i) => i == state.ourPlayerIndex || action.existsM { case _: ClueAction => true }) then
@@ -228,7 +205,7 @@ def _evalAction(game: Reactor, action: Action): Double =
 		else if trash then
 			0
 		else if chop.contains(order) then
-			if game.meta(order).status == CardStatus.PermissionToDiscard || game.zcsTurn.nonEmpty then
+			if game.meta(order).status == CardStatus.PermissionToDiscard || game.zcsTurns(playerIndex).nonEmpty then
 				-0.25
 			else
 				-1.5
@@ -246,7 +223,7 @@ def _evalAction(game: Reactor, action: Action): Double =
 			else
 				0.5
 			val result = getResult(game, hypoGame, clue)
-			val value = result * (if result > 0 then mult else 1) - 0.5
+			val value = result * (if result > 0 then mult else 1)// - 0.5
 
 			Log.info(f"initial clue value: $value%.2f")
 			val best = value + advance(game, hypoGame, 1)
@@ -307,7 +284,7 @@ def _evalAction(game: Reactor, action: Action): Double =
 	else
 		value
 
-def evalState(state: State, inEndgame: Boolean, offset: Int): Double =
+def evalState(prev: State, state: State, inEndgame: Boolean, offset: Int): Double =
 	// The first 2 * (# suits) pts are worth 1.5.
 	val scoreVal: Double = state.score.min(2 * state.variant.suits.length) * 0.5 + state.score
 
@@ -319,12 +296,12 @@ def evalState(state: State, inEndgame: Boolean, offset: Int): Double =
 				case c if c > 6 		 => 3 + (c - 6) * 0.25
 				case c 					 => c / 2.0
 
-	val scoreLoss = state.variant.suits.length * 5 - state.maxScore
+	val scoreLoss = prev.maxScore - state.maxScore
 	val dcCritVal = if scoreLoss == 0 then 0 else -20 - scoreLoss
 
 	val strikesVal = state.strikes match
-		case 1 => -1.5
-		case 2 => -3.5
+		case 1 => if inEndgame then -0.5 else -1.5
+		case 2 => if inEndgame then -1.5 else -3.5
 		case 3 => -100
 		case _ => 0
 
@@ -337,7 +314,7 @@ def evalGame(orig: Reactor, game: Reactor, offset: Int): Double =
 	if state.score == orig.state.maxScore then
 		return 100
 
-	val stateVal = evalState(state, inEndgame = orig.inEndgameState, offset)
+	val stateVal = evalState(orig.state, state, orig.inEndgameState, offset)
 
 	def inverted(order: Int) = state.deck(order).id().exists(state.isInverted)
 
@@ -446,5 +423,5 @@ def evalGame(orig: Reactor, game: Reactor, offset: Int): Double =
 
 		(finalScore - state.maxScore) * 5
 
-	Log.info(s"${indent(offset)}state: $stateVal, future: $futureVal, bdr: $bdrVal${if lockPenalty != 0 then s" lock penalty: ${lockPenalty}" else ""}${if endgamePenalty != 0 then s" endgame penalty: ${endgamePenalty}" else ""}")
+	Log.info(f"${indent(offset)}state: $stateVal, future: $futureVal%.2f, bdr: $bdrVal${if lockPenalty != 0 then s" lock penalty: ${lockPenalty}" else ""}${if endgamePenalty != 0 then s" endgame penalty: ${endgamePenalty}" else ""}")
 	stateVal + futureVal + bdrVal + lockPenalty + endgamePenalty

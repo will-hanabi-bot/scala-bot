@@ -167,8 +167,11 @@ trait GameOps[G <: Game]:
 	/** Returns all valid clues the giver can give (used in endgame solving). */
 	def findAllClues(game: G, giver: Int): Seq[PerformAction]
 
-	/** Returns all valid discards the giver can perform (used in endgame solving). */
+	/** Returns all valid discards the player can perform (used in endgame solving). */
 	def findAllDiscards(game: G, playerIndex: Int): Seq[PerformAction]
+
+	/** Returns all valid plays the player can perform (used in endgame solving). */
+	def findAllPlays(game: G, playerIndex: Int, infer: Boolean = false): Seq[PerformAction]
 
 	def evalAction(game: G, action: Action): Double
 

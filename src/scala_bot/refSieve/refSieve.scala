@@ -44,7 +44,9 @@ case class RefSieve(
 	override def filterPlayables(player: Player, playerIndex: Int, orders: Seq[Int], assume: Boolean): Seq[Int] =
 		orders.filter: o =>
 			!player.links.exists(l => l.getOrders.contains(o) && l.getOrders.max != o) &&
-			player.thoughts(o).inferred.forall(state.isPlayable) &&
+			player.thoughts(o).inferred.difference(state.trashSet).pipe: nonTrash =>
+				nonTrash.nonEmpty && nonTrash.difference(state.playableSet).isEmpty
+			&&
 			!orders.exists: o2 =>
 				o != o2 &&
 				player.thoughts(o).reset && !player.thoughts(o2).reset &&
@@ -263,180 +265,22 @@ object RefSieve:
 				lockedShifts = Vector.fill(game.state.variant.totalCards)(0)
 			)
 
-		def interpretClue(_prev: RefSieve, _game: RefSieve, action: ClueAction): RefSieve =
-			val state = _game.state
+		def interpretClue(prev: RefSieve, game: RefSieve, action: ClueAction): RefSieve =
+			val state = game.state
 			val ClueAction(giver, receiver, orders, clue) = action
-			val newlyTouched = orders.filter(!_prev.state.deck(_).clued)
 
-			if _game.state.variant.emptyClues && orders.length == 0 then
+			if state.variant.emptyClues && orders.length == 0 then
 				Log.highlight(Console.YELLOW, "empty clue!")
-				return _game.withMove(ClueInterp.Useless)
+				return game.withMove(ClueInterp.Useless)
 
-			val (prev, game) = if state.numPlayers > 2 then (_prev, _game.elim()) else
-				orders.foldLeft((_prev, _game.elim())): (acc, o) =>
-					val (prev, game) = acc
-					// Remove PTD/CTD on clued cards that are not 1s/2s
-					val removePtd =
-						state.deck(o).clued &&
-						(prev.meta(o).status == CardStatus.PermissionToDiscard || prev.meta(o).status == CardStatus.CalledToDiscard) &&
-						!game.common.thoughts(o).id().exists(id => id.rank == 1 || id.rank == 2) &&
-						!game.common.thoughts(o).possible.forall(id => id.rank == 1 || id.rank == 2)
+			val (interp, newGame) = interpClue(prev, game, action)
 
-					if removePtd then
-						Log.highlight(Console.CYAN, s"revoking ptd from $o")
-						(prev.withMeta(o)(_.copy(status = CardStatus.None)), game.withMeta(o)(_.copy(status = CardStatus.None)))
-					else
-						acc
-
-			val ctx = ClueContext(prev, game, action)
-
-			if state.numPlayers == 2 && game.common.thinksLocked(game, giver) then
-				return interpret2pLockedClue(ctx).elim()
-
-			val fix = checkFix(prev, game, action).isInstanceOf[FixResult.Normal]
-			val trashPush = !fix && newlyTouched.forall(game.common.orderKt(game, _))
-
-			val intent = determineFocus(ctx, push = false)
-
-			if !fix && !trashPush then
-				distributionClue(prev, game, action, intent) match
-					case Some(ids) =>
-						return game.withThought(intent): t =>
-							t.copy(
-								inferred = t.inferred.intersect(ids),
-								reset = false
-							)
-						.withMove(ClueInterp.Distribution)
-						.elim()
-					case None => ()
-
-			val prevPlayables = prev.common.thinksPlayables(prev, receiver)
-			val prevLoaded = prev.common.thinksLoaded(prev, receiver)
-			val stalling = prev.common.thinksLocked(prev, giver) || prev.state.clueTokens == 8
-
-			val noInfo = state.numPlayers == 2 && !stalling && !game.inEndgamePace && orders.forall: o =>
-				prev.common.thoughts(o).possible == game.common.thoughts(o).possible
-
-			if noInfo then
-				if prev.common.hypoPlays.contains(intent) && game.common.thoughts(intent).possible.intersect(state.trashSet).nonEmpty then
-					val badFix = giver == state.ourPlayerIndex && !game.me.orderTrash(game, intent)
-
-					return game.withThought(intent)(t => t.copy(inferred = t.possible.intersect(state.trashSet)))
-						.withMeta(intent)(_.copy(trash = true))
-						.withMove(if badFix then ClueInterp.Mistake else ClueInterp.Fix)
-						.elim()
-
-				// No-Info Double Bluff
-				return (game.findFinesse(action.receiver) match
-					case Some(f1) =>
-						def validNI(o1: Int, o2: Int) =
-							val valid = for
-								id1 <- state.deck(o1).id()
-								id2 <- state.deck(o2).id()
-							yield
-								state.isPlayable(id1) &&
-								(state.isPlayable(id2) || id1.next.contains(id2))
-
-							valid.forall(x => x)
-
-						game.findFinesse(action.receiver, FastBitSet.single(f1)) match
-							case Some(f2) =>
-								Log.info(s"no-info double bluff on $f1 and $f2!")
-
-								game.withMeta(f1)(_.copy(status = CardStatus.DragToPlay).reason(state.turnCount).signal(state.turnCount))
-									.withMeta(f2)(_.copy(status = CardStatus.DragToPlay).reason(state.turnCount).signal(state.turnCount))
-									.withMove(if validNI(f1, f2) then ClueInterp.Play else ClueInterp.Mistake)
-							case None =>
-								game.withMeta(f1)(_.copy(status = CardStatus.DragToPlay).reason(state.turnCount).signal(state.turnCount))
-									.withMeta(orders.max)(_.copy(status = CardStatus.DragToPlay).reason(state.turnCount).signal(state.turnCount))
-									.withMove(if validNI(f1, orders.max) then ClueInterp.Play else ClueInterp.Mistake)
-					case None =>
-						game.withMove(ClueInterp.Mistake)
-				).elim()
-
-			val orangeFix = clue.kind == ClueKind.Colour &&
-				state.variant.colourableSuits(clue.value).inverted &&
-				orders.exists(o => prevPlayables.contains(o) && !prev.players(receiver).thinksInverted(prev.state, o))
-
-			if orangeFix then
-				Log.info(s"orange fix!")
-				return game.withMove(ClueInterp.Fix)
-
-			lazy val focus = determineFocus(ctx, push = trashPush || clue.kind == ClueKind.Colour)
-			lazy val cluedGame = game.withMeta(focus)(_.copy(focused = true)).elim()
-
-			lazy val newPlayables = cluedGame.common.thinksPlayables(cluedGame, receiver).filter(!prevPlayables.contains(_))
-			lazy val loaded = cluedGame.common.thinksLoaded(cluedGame, receiver)
-
-			val (interp, newGame) =
-				if !fix && prevLoaded then
-					if newlyTouched.nonEmpty then		// Loaded ref play
-						if clue.kind == ClueKind.Rank && stalling then
-							Log.info("rank stall!")
-							(Some(ClueInterp.Stall), game)
-						else if state.numPlayers == 2 && clue.kind == ClueKind.Colour then
-							targetPlay(ctx, orders.max)
-						else if !trashPush && clue.isEq(ClueKind.Rank, 1) then
-							Log.info(s"reordering 1s!")
-							(Some(ClueInterp.Reveal), game)
-						else
-							refPlay(ctx, right = clue.kind == ClueKind.Rank && !trashPush)
-
-					else if stalling then
-						Log.info("fill-in stall!")
-						(Some(ClueInterp.Stall), game)
-
-					else	// Loaded reclue
-						targetPlay(ctx, orders.max)
-
-				else if newlyTouched.isEmpty then
-					if loaded then
-						Log.info(s"revealed a safe action, not continuing")
-
-						val newGame = newPlayables.foldLeft(game): (acc, p) =>
-							acc.withMeta(p)(_.signal(state.turnCount))
-
-						(Some(ClueInterp.Reveal), newGame)
-
-					else if stalling then
-						Log.info("fill-in stall!")
-						(Some(ClueInterp.Stall), game)
-
-					else	// Reclue
-						targetPlay(ctx, orders.max)
-
-				else if newPlayables.isEmpty && trashPush then
-					Log.info(s"trash push!")
-					refPlay(ctx)
-
-				else if fix || (loaded && !(clue.kind == ClueKind.Colour && newPlayables.forall(newlyTouched.contains))) then
-					if newPlayables.nonEmpty && newPlayables.forall(state.deck(_).id().exists(!state.isPlayable(_))) then
-						Log.warn(s"clue makes unplayable cards $newPlayables look playable!")
-						(None, game)
-					else
-						Log.info(s"revealed a safe action${if fix then " (fix)" else ""}, not continuing")
-
-						val newGame = cluedGame
-							.when(_ => !fix && clue.kind == ClueKind.Rank && newPlayables.forall(newlyTouched.contains)): g =>
-								// Playable rank clue
-								val focus = newlyTouched.max
-								g.withMeta(focus)(_.copy(focused = true))
-							.pipe: g =>
-								newPlayables.foldLeft(g): (acc, p) =>
-									acc.withMeta(p)(_.signal(state.turnCount))
-
-						(Some(if fix then ClueInterp.Fix else ClueInterp.Reveal), newGame)
-
-				else if clue.kind == ClueKind.Colour then
-					refPlay(ctx)
-
-				else
-					refDiscard(ctx)
-
-			if interp.isEmpty then
+			if interp == ClueInterp.Mistake then
 				Log.warn("interpreted mistake!")
 
-			newGame.withMove(interp.getOrElse(ClueInterp.Mistake)).elim().check2pPtd(prev, action)
+			newGame.withMove(interp).elim().check2pPtd(prev, action)
+				.when(g => interp != ClueInterp.Mistake && unacceptableClue(prev, g, action)): g =>
+					g.withMove(ClueInterp.Mistake, overwrite = true)
 
 		def interpretDiscard(prev: RefSieve, game: RefSieve, action: DiscardAction): RefSieve =
 			val state = game.state
@@ -486,6 +330,13 @@ object RefSieve:
 								throw new Error("baton unsupported!")
 					else
 						game.withMove(DiscardInterp.None)
+				else if state.numPlayers == 2 && failed && (prev.chop(playerIndex).contains(order) || prev.common.orderTrash(prev, order)) then
+					Log.info("bomb lock!")
+					val newGame = state.hands(state.nextPlayerIndex(playerIndex)).foldLeft(game): (acc, o) =>
+						if prev.state.deck(o).clued then acc else
+							acc.withMeta(o)(_.copy(status = CardStatus.ChopMoved, by = Some(playerIndex)))
+
+					newGame.withMove(DiscardInterp.Emergency)
 				else
 					game.withMove(DiscardInterp.None)
 
@@ -508,28 +359,41 @@ object RefSieve:
 			.check2pPtd(prev, action)
 
 		def interpretPlay(prev: RefSieve, game: RefSieve, action: PlayAction): RefSieve =
+			val (common, state) = (game.common, game.state)
+			val PlayAction(playerIndex, order, _) = action
+
 			game.reinterpPlay(prev, action).getOrElse:
-				game.check2pPtd(prev, action)
-					.when(g => g.state.numPlayers == 2 && g.state.pace > 2 && g.common.thinksLocked(g, g.state.nextPlayerIndex(action.playerIndex))): g =>
-						// Unlock promise
-						g.unlockPromise(prev, action) match
-							case None =>
-								Log.info(s"failed to unlock")
-								val playables = g.common.thinksPlayables(g, action.playerIndex).filter(g.common.thoughts(_).id(infer = true).isDefined)
+				val attemptedBombLock = state.numPlayers == 2 &&
+					prev.chop(playerIndex).contains(order)
 
-								if playables.nonEmpty then
-									Log.info(s"locked shifting $playables")
+				if attemptedBombLock then
+					val newGame = state.hands(state.nextPlayerIndex(playerIndex)).foldLeft(game): (acc, o) =>
+						if prev.state.deck(o).clued then acc else
+							acc.withMeta(o)(_.copy(status = CardStatus.ChopMoved, by = Some(playerIndex)))
 
-								// Shift all other playables
-								playables.foldLeft(g): (acc, o) =>
-									acc.copy(lockedShifts = acc.lockedShifts.updated(o, acc.lockedShifts(o) + 1))
-							case Some(order) =>
-								g.withThought(order): t =>
-									t.copy(inferred = t.inferred.intersect(g.state.playableSet))
-								.tap: g =>
-									Log.info(s"unlocking $order as [${g.common.strInfs(g.state, order)}]")
-					.withMove(PlayInterp.None)
-					.elim()
+					newGame.withMove(PlayInterp.None).elim()
+				else
+					game.check2pPtd(prev, action)
+						.when(g => state.numPlayers == 2 && state.pace > 2 && common.thinksLocked(g, state.nextPlayerIndex(playerIndex))): g =>
+							// Unlock promise
+							g.unlockPromise(prev, action) match
+								case None =>
+									Log.info(s"failed to unlock")
+									val playables = common.thinksPlayables(g, playerIndex).filter(common.thoughts(_).id(infer = true).isDefined)
+
+									if playables.nonEmpty then
+										Log.info(s"locked shifting $playables")
+
+									// Shift all other playables
+									playables.foldLeft(g): (acc, o) =>
+										acc.copy(lockedShifts = acc.lockedShifts.updated(o, acc.lockedShifts(o) + 1))
+								case Some(order) =>
+									g.withThought(order): t =>
+										val newInferred = t.inferred.intersect(state.playableSet)
+										Log.info(s"unlocking $order as [${newInferred.fmt}]")
+										t.copy(inferred = newInferred)
+						.withMove(PlayInterp.None)
+						.elim()
 
 		def takeAction(game: RefSieve): IO[PerformAction] =
 			val (state, me) = (game.state, game.me)
@@ -585,15 +449,16 @@ object RefSieve:
 
 					Log.info(s"can discard: ${!cantDiscard}")
 
+					val trash = me.thinksTrash(game, state.ourPlayerIndex)
+					val expectedDiscards =
+						if trash.nonEmpty then
+							trash
+						else if (!state.canClue || allPlays.isEmpty) && !me.thinksLocked(game, state.ourPlayerIndex) then
+							game.chop(state.ourPlayerIndex).toVector
+						else
+							Vector.empty
+
 					val allDiscards = if cantDiscard then Nil else
-						val trash = me.thinksTrash(game, state.ourPlayerIndex)
-						val expectedDiscards =
-							if trash.nonEmpty then
-								trash
-							else if (!state.canClue || allPlays.isEmpty) && !me.thinksLocked(game, state.ourPlayerIndex) then
-								game.chop(state.ourPlayerIndex).toVector
-							else
-								Vector.empty
 						val discardOrders = (expectedDiscards ++ me.discardable(game, state.ourPlayerIndex, allowLockedSacrifice = state.numPlayers == 2)).distinct
 
 						Log.info(s"discardable $discardOrders")
@@ -601,7 +466,11 @@ object RefSieve:
 							val action = DiscardAction(state.ourPlayerIndex, o, me.thoughts(o).id(infer = true))
 							(PerformAction.tryDiscard(game, o), action)
 
-					val allActions = allClues.concat(allPlays).concat(allDiscards)
+					val bombLock = expectedDiscards.headOption.map: o =>
+						(PerformAction.Play(o), DiscardAction(state.ourPlayerIndex, o, me.thoughts(o).id(infer = true), failed = true))
+					.toList
+
+					val allActions = allClues.concat(allPlays).concat(allDiscards).concat(bombLock)
 
 					if allActions.isEmpty then
 						if state.clueTokens == 8 then
@@ -698,6 +567,10 @@ object RefSieve:
 				.getOrElse(game.players(playerIndex).lockedDiscard(game.state, playerIndex))
 
 			List(PerformAction.Discard(target))
+
+		def findAllPlays(game: RefSieve, playerIndex: Int, infer: Boolean = false) =
+			game.players(playerIndex).thinksPlayables(game, playerIndex, excludeTrash = true).map: order =>
+				PerformAction.tryPlay(game, order)
 
 		def evalAction(game: RefSieve, action: Action): Double =
 			_evalAction(game, action)

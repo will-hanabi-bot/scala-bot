@@ -32,6 +32,19 @@ class Variants extends munit.FunSuite:
 		val playables = game.common.obviousPlayables(game, Alice.ordinal)
 		assert(playables.length == 1 && playables(0) == game.state.hands(Alice.ordinal)(1))
 
+	test("it tries to follow pink promise"):
+		val game = setup(Reactor.apply, Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("i5", "i2", "g3", "g3", "r3"),
+			Vector("r4", "r4", "y4", "y4", "b4")
+		),
+			variant = TestVariant.Pink5,
+			starting = Alice
+		)
+
+		// Alice should clue 2 to Bob, not 5 (or 1, 3 or 4).
+		assertEquals(game.takeAction.unsafeRunSync(), PerformAction.Rank(Bob.ordinal, 2))
+
 	test("it understands a brown tcm"):
 		val game = setup(Reactor.apply, Vector(
 			Vector("xx", "xx", "xx", "xx", "xx"),

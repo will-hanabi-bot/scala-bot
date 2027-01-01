@@ -61,6 +61,32 @@ class Locked extends munit.FunSuite:
 
 		hasStatus(game, Bob, 1, CardStatus.DragToPlay)
 
+	test("interprets a bomb lock"):
+		val game = setup(RefSieve.apply, Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("r4", "p4", "y4", "y4", "g4")
+		),
+			starting = Bob,
+			clueTokens = 2
+		)
+		.pipe(takeTurn("Bob clues red to Alice (slots 2,3,4,5)"))
+		.pipe(takeTurn("Alice plays g1 (slot 1)"))
+		.pipe(takeTurn("Bob bombs r4", "y3"))
+
+		hasStatus(game, Alice, 1, CardStatus.ChopMoved)
+
+	test("performs a bomb lock"):
+		val game = setup(RefSieve.apply, Vector(
+			Vector("xx", "xx", "xx", "xx", "xx"),
+			Vector("g1", "r2", "r3", "r4", "r5")
+		),
+			clueTokens = 2
+		)
+		.pipe(takeTurn("Alice clues red to Bob"))
+		.pipe(takeTurn("Bob plays g1", "y2"))
+
+		assertEquals(game.takeAction.unsafeRunSync(), PerformAction.Play(game.state.hands(Alice.ordinal)(0)))
+
 class UnlockPromise extends munit.FunSuite:
 	override def beforeAll() = Logger.setLevel(LogLevel.Off)
 

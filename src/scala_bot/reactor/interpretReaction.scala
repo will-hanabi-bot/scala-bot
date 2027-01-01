@@ -243,11 +243,14 @@ def reactPlay(prev: Reactor, game: Reactor, playerIndex: Int, order: Int, wc: Re
 		// .when(_.isEmpty)(_ => prev.players(reacter).thinksPlayables(prev, reacter).toVector)
 
 		if !knownPlayables.contains(order) then
-			game.rewind(turn, InterpAction(ClueInterp.Reactive)) match
+			(game.rewind(turn, InterpAction(ClueInterp.Reactive)) match
 				case Right(newGame) => newGame
 				case Left(err) =>
 					Log.warn(s"Failed to rewind a response inversion! $err")
 					game.withMove(PlayInterp.None)
+			).when(_ => playerIndex == state.ourPlayerIndex): g =>
+				Log.warn("play caused a stable clue to be reinterpreted as reactive!")
+				g.withMove(PlayInterp.Mistake, overwrite = true)
 		else
 			game.withMove(PlayInterp.None)
 	else

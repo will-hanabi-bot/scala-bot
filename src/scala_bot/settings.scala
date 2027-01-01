@@ -1,6 +1,6 @@
 package scala_bot
 
-val BOT_VERSION = "v1.6.0 (scala-bot)"
+val BOT_VERSION = "v1.6.1 (scala-bot)"
 val MAX_H_LEVEL = 14
 
 enum Convention:
@@ -11,7 +11,7 @@ enum Convention:
 	override def toString: String = this match
 		case Reactor               => "Reactor1"
 		case RefSieve              => "RefSieve"
-		case HGroup(level, mode2p) => s"HGroup$level 2p"
+		case HGroup(level, mode2p) => s"HGroup$level${if mode2p then " 2p" else ""}"
 
 val reactorPattern = """(?i)Reactor1?""".r.unanchored
 val refSievePattern = """(?i)RefSieve|rs""".r.unanchored

@@ -30,10 +30,11 @@ Send a PM to the bot on hanab.live (`/pm <HANABI_USERNAME> <message>`) to intera
 	- This command needs to be re-applied every time the bot joins a new table.
 
 Other helpful commands:
-- `/doc` to get a link to the conventions used for the current settings.
+- `/doc` to get a link to the [conventions](./CONVENTIONS.md).
 - `/version` to get the version the bot is running.
 - `/help` to get a list of supported commands and a link back to this page.
 - `/bugreport` to get a link to the issue tracker.
+- `/owner` to identify who owns this bot.
 
 Some commands can be sent inside the room's chat to affect all bots that have joined.
 - `!leaveall` to kick all bots from the table.
@@ -58,6 +59,7 @@ Below, commands are quoted in `code blocks`. These should be executed in a termi
 - Fill out the login details for the bot in a file named `.env`. See the example .env.template file and the [reference](#environment-variables-reference).
 	- You'll need to create its account on hanab.live first.
 	- The .env file must be in the same folder as the JAR file.
+	- You will also need to provide a field for `OWNER` to identify who is hosting this bot.
 - In the terminal, navigate to the folder containing the JAR file.
 - Run `java [JVM_OPTS] -jar scala-bot-<version>.jar index=<index>` to start the bot.
 	- The index corresponds to which set of credentials the bot will use from the .env file.
@@ -104,4 +106,3 @@ The final score for each seed as well as how each game terminated are logged to 
 | Variable | Default | Description |
 |---|---|---|
 | `HANABI_LEAVE_REPLAY_IF_ONLY_BOTS` | `1` | Auto-leave a shared replay when only bots are spectating. |
-| `HANABI_BOT_NAME_PREFIXES` | *(empty)* | Comma-separated prefixes identifying bot accounts (e.g. `will-bot,mybot`). Required for the flag above and `/stay` to take effect. |

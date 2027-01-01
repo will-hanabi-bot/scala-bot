@@ -66,8 +66,7 @@ def parseId(json: ujson.Value) =
 
 /** @param playerIndex The index of the player who drew the card.
   * @param order The position of the card in the deck (0 is the topmost card).
-  * @param suitIndex The index of the suit of the card.
-  * @param rank The rank of the played card.
+  * @param id The identity of the played card, if known.
   */
 case class DrawAction(
 	playerIndex: Int,
@@ -90,8 +89,7 @@ object DrawAction:
 
 /** @param playerIndex The index of the player who played the card.
   * @param order The position of the card in the deck (0 is the topmost card).
-  * @param suitIndex The index of the suit of the played card.
-  * @param rank The rank of the played card.
+  * @param id The identity of the played card, if known.
   */
 case class PlayAction(
 	playerIndex: Int,
@@ -114,8 +112,7 @@ object PlayAction:
 
 /** @param playerIndex The index of the player who discarded the card.
   * @param order The position of the card in the deck (0 is the topmost card).
-  * @param suitIndex The index of the suit of the discarded card.
-  * @param rank The rank of the discarded card.
+  * @param id The identity of the discarded card, if known.
   * @param failed Whether the discard occurred due to a strike.
   */
 case class DiscardAction(
@@ -418,7 +415,11 @@ object PerformAction:
 			case ClueKind.Rank   => PerformAction.Rank(receiver, value)
 
 	def tryPlay(game: Game, order: Int) =
-		if game.meta(order).status == CardStatus.CalledToDiscard || (game.assumeInverted(game.me, order) && game.me.thoughts(order).possibilities.difference(game.state.playableSet).isEmpty) then
+		val state = game.state
+		val dc = (state.variant.inverted && game.meta(order).status == CardStatus.CalledToDiscard && game.me.thoughts(order).possible.exists(state.isInverted)) ||
+			(game.assumeInverted(game.me, order) && game.me.thoughts(order).possibilities.difference(state.playableSet).isEmpty)
+
+		if dc then
 			PerformAction.Discard(order)
 		else
 			PerformAction.Play(order)

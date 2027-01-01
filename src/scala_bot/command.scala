@@ -206,7 +206,8 @@ case class BotClient(
 	queue: Queue[IO, String],
 	gameRef: Ref[IO, Option[Game]],
 	sessionRef: Ref[IO, SessionState],
-	configRef: Ref[IO, ConfigState]
+	configRef: Ref[IO, ConfigState],
+	owner: String
 )(using runtime: IORuntime):
 	private def allocRequestID =
 		sessionRef.modify: s =>
@@ -629,6 +630,9 @@ case class BotClient(
 					case None =>
 						sendPM(who, "Cannot set /stay, as the bot is not in a table.")
 
+		else if msg.startsWith("/owner") then
+			sendPM(who, s"This bot is owned by $owner.")
+
 		else
 			IO.unit
 
@@ -707,7 +711,7 @@ case class BotClient(
 						}
 
 	def sendHelp(who: String) =
-		sendPM(who, "Commands: /analyze, /bugreport, /doc, /fastmode, /help, /join, /leave, /settings, /start, /stay, /terminate, /version. See https://github.com/will-hanabi-bot/scala-bot#supported-commands for more info.")
+		sendPM(who, "Commands: /analyze, /bugreport, /doc, /fastmode, /help, /join, /leave, /owner, /settings, /start, /stay, /terminate, /version. See https://github.com/will-hanabi-bot/scala-bot#supported-commands for more info.")
 
 	def checkSupportedSettings(table: Table): IO[Unit] =
 		val variant = table.settings.options.variant

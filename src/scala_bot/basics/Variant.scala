@@ -60,8 +60,8 @@ case class Variant(
 	gameMods: List[GameMod] = Nil
 ):
 	val whitish = suits.exists(_.whitish)
-	val rainbowish = suits.exists(_.rainbowish)
-	val pinkish = suits.exists(_.pinkish)
+	val rainbowish = suits.exists(_.rainbowish) || rankMods.exists(_.contains(VarMod.Rainbowish))
+	val pinkish = suits.exists(_.pinkish) || rankMods.exists(_.contains(VarMod.Pinkish))
 	val brownish = suits.exists(_.brownish)
 	val muddy = suits.exists(s => s.rainbowish && s.brownish)
 	val dark = suits.exists(_.dark)

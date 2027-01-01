@@ -244,7 +244,7 @@ private def tryStable(prev: Reactor, game: Reactor, action: ClueAction, stall: B
 			else
 				StableResult.Mistake
 
-		else if common.orderKt(game, newlyTouched.max) then
+		else if clue.kind == ClueKind.Rank && common.thoughts(newlyTouched.max).possible.forall(i => i.rank != clue.value || state.isBasicTrash(i)) then
 			// at least 1 useful unplayable brown and clue didn't touch chop
 			val brownishTcm =
 				state.variant.brownish &&
@@ -317,7 +317,7 @@ def badStable(prev: Reactor, game: Reactor, action: ClueAction, interp: ClueInte
 
 	lazy val badPlayable = state.heldOrders.find: o =>
 		!state.hasConsistentInfs(game.common.thoughts(o), game.me) && {
-			game.gainedStatus(prev, o, CardStatus.CalledToPlay) ||
+			(game.gainedStatus(prev, o, CardStatus.CalledToPlay) && prev.meta(o).status != CardStatus.DragToPlay) ||
 			(game.gainedStatus(prev, o, CardStatus.DragToPlay) && !state.isInverted(o)) ||
 			(game.gainedStatus(prev, o, CardStatus.CalledToDiscard) && state.isInverted(o))
 		}
@@ -415,9 +415,15 @@ def delayedPlays(game: Reactor, giver: Int, receiver: Int, stable: Boolean) =
 					case None => common.thoughts(o).inferred.difference(state.trashSet).map(i => o -> Identity(i.suitIndex, i.rank + 1)) ++: acc
 
 def refPlay(prev: Reactor, game: Reactor, action: ClueAction): StableResult =
-	val hand = game.state.hands(action.receiver)
+	val (common, state) = (game.common, game.state)
+	val hand = state.hands(action.receiver)
 	val newlyTouched = action.orders.filter(!prev.state.deck(_).clued)
-	val target = newlyTouched.map(game.common.refer(prev, hand, _, left = true)).max
+	val target = newlyTouched.map(common.refer(prev, hand, _, left = true)).max
+
+	lazy val brokePinkPromise = state.variant.pinkish &&
+		state.deck(target).clued &&
+		common.thoughts(target).possible.forall(i => i.rank != action.clue.value || state.isBasicTrash(i)) &&
+		state.deck(target).id().exists(_.rank != action.clue.value)
 
 	if game.isBlindPlaying(target) then
 		Log.warn("targeting an already known playable!")
@@ -425,15 +431,18 @@ def refPlay(prev: Reactor, game: Reactor, action: ClueAction): StableResult =
 	else if game.meta(target).status == CardStatus.CalledToDiscard then
 		Log.warn("targeting a card called to discard!")
 		StableResult.TryReactive
-	else if game.state.deck(target).clued && game.common.thinksInverted(game.state, target) then
+	else if state.deck(target).clued && common.thinksInverted(state, target) then
 		Log.warn(s"orange colour clue focusing chop!")
 
 		val newGame =
 			game.withThought(target): t =>
-				t.copy(inferred = t.possible.intersect(game.state.trashSet), reset = true)
+				t.copy(inferred = t.possible.intersect(state.trashSet), reset = true)
 			.withMeta(target)(_.copy(status = CardStatus.DragToPlay, trash = true))
 		Log.info(s"setting $target to ${newGame.common.strInfs(game.state, target)}")
 		StableResult.Stable(ClueInterp.Reveal, newGame)
+	else if brokePinkPromise then
+		Log.warn("trash push targeting and touching slot 1 without pink promise!")
+		StableResult.TryReactive
 	else
 		targetPlay(game, action, target, urgent = false, stable = true)
 
@@ -560,17 +569,24 @@ def refDiscard(prev: Reactor, game: Reactor, action: ClueAction, stall: Boolean)
 				val focus = newlyTouched.max
 				val focusPos = hand.indexOf(focus)
 				val targetIndex = hand.zipWithIndex.indexWhere((o, i) => i > focusPos && !state.deck(o).clued)
-				val promisedOrder = orders.filter(_ > hand(targetIndex)).min
 
 				Log.info(s"ref discard on ${state.names(receiver)}'s slot ${targetIndex + 1}")
 
 				game.cond(_.state.variant.pinkish) {
-					_.withThought(promisedOrder): t =>
-						t.copy(inferred = t.inferred.filter(_.rank == clue.value))
-					.withMeta(promisedOrder):
+					val promisedOrder = orders.filter(_ > hand(targetIndex)).min
+					// Breaks pink promise when it could've been followed
+					val brokePinkPromise = state.deck(promisedOrder).id().exists: id =>
+						id.rank != clue.value && {
+							val touch = state.clueTouched(hand, BaseClue(ClueKind.Rank, id.rank))
+							val focus2 = touch.maxIf(!prev.state.deck(_).clued, 0)
+							val targetIndex2 = hand.zipWithIndex.indexWhere((o, i) => i > hand.indexOf(focus2) && !state.deck(o).clued)
+
+							targetIndex2 == targetIndex
+						}
+
+					_.withMeta(promisedOrder):
 						_.copy(focused = true)
-					// Breaks pink promise
-					.when(_.state.deck(promisedOrder).id().exists(_.rank != clue.value)):
+					.when(_ => brokePinkPromise):
 						break(if state.nextPlayerIndex(giver) == receiver then StableResult.Mistake else StableResult.TryReactive)
 				} {
 					_.withMeta(focus)(_.copy(focused = true))
@@ -584,3 +600,36 @@ def refDiscard(prev: Reactor, game: Reactor, action: ClueAction, stall: Boolean)
 						.signal(state.turnCount)
 
 					StableResult.Stable(ClueInterp.Discard, newGame)
+
+def unacceptableClue(prev: Reactor, game: Reactor, action: ClueAction): Boolean =
+	val (common, state) = (game.common, game.state)
+	val ClueAction(giver, receiver, orders, clue) = action
+
+	val (newTouched, _, _) = elimResult(prev, game, game.state.hands(receiver), orders)
+	val (badTouch, trash, _) = badTouchResult(prev, game, action)
+	val (_, playables) = playablesResult(prev, game)
+
+	val newPlayables = state.heldOrders.filter: o =>
+		game.gainedStatus(prev, o, CardStatus.CalledToPlay) ||
+		(game.gainedStatus(prev, o, CardStatus.DragToPlay) && !state.isInverted(o)) ||
+		(game.gainedStatus(prev, o, CardStatus.CalledToDiscard) && state.isInverted(o))
+
+	val badPlayable = newPlayables.find(o =>
+		!(game.me.hypoPlays.contains(o) || (prev.inEndgamePace && state.deck(o).id().exists(state.isPlayable))))
+
+	if badPlayable.isDefined then
+		val badPlay = badPlayable.get
+		Log.warn(s"clue ${clue.fmt(state, receiver)} results in ${state.logId(badPlay)} ${badPlay} looking playable! ${game.me.hypoPlays.fmt}")
+		return true
+
+	game.lastMove match
+		case Some(ClueInterp.Play) if playables.isEmpty && !prev.inEndgamePace =>
+			Log.warn(s"clue ${clue.fmt(state, receiver)} looks like ref play but gets no playables!")
+			true
+		case Some(ClueInterp.Reveal) if playables.isEmpty && trash.nonEmpty && trash.forall(state.deck(_).clued) =>
+			Log.warn(s"clue ${clue.fmt(state, receiver)} only reveals new trash but isn't a trash push!")
+			true
+		case Some(i) if i != ClueInterp.Reactive && badTouch.nonEmpty && newTouched.forall(badTouch.contains) && playables.isEmpty =>
+			Log.warn(s"clue ${clue.fmt(state, receiver)} only bad touches and gets no playables! ${common.hypoPlays.fmt}")
+			true
+		case _ => false

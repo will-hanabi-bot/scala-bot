@@ -199,7 +199,7 @@ class General extends munit.FunSuite:
 			assertEquals(g.chop(Bob.ordinal), Some(g.state.hands(Bob.ordinal)(1)))
 		.pipe(takeTurn("Bob discards y4", "r3"))
 
-		assertEquals(game.zcsTurn, None)
+		assertEquals(game.zcsTurns, Vector(None, None, None))
 		// Cathy's chop should be slot 1.
 		assertEquals(game.chop(Cathy.ordinal), Some(game.state.hands(Cathy.ordinal)(0)))
 
